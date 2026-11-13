@@ -2145,7 +2145,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       countPreparingComposerImages(attachmentTargetKey) > 0 ||
       pendingDraftWork.has(attachmentTargetKey)
     )
-      return;
+      return false;
     const submission = submitComposerDraft({
       prompt: promptRef.current,
       submissionTarget: activePendingProgress ? "pending-user-input" : "provider-turn",
@@ -2221,7 +2221,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const handleSubmitMessageStable = useStableCallback(handleSubmitMessage);
   const submitCitationAndSend = () => {
-    return submitComposer(
+    // The attested send authorizes first, so it settles asynchronously. The
+    // editor only needs to know a send is in flight: the prompt rewrite is
+    // still pending when it restores focus, so it must not emit the old caret.
+    void submitComposer(
       undefined,
       resolveComposerDispatchMode({
         running: phase === "running",
@@ -2230,6 +2233,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         canSteer: !isCompacting,
       }),
     );
+    return true;
   };
   const submitCitationAndSendStable = useStableCallback(submitCitationAndSend);
   // A question took the editor while a citation comment was

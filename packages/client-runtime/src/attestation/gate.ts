@@ -44,6 +44,19 @@ const protectedTarget = (status: AttestationStatus) =>
       status.checks.inference?.state ?? "not_configured",
     ));
 
+/**
+ * The device verifier reports `not_configured` for an environment its policy does not attest
+ * (for example another Mac reached over Tailscale). That is a classification, not a failed
+ * proof. The confidential VM itself can never be classified this way.
+ */
+function unattestedEnvironment(status: AttestationStatus): boolean {
+  return (
+    status.targets !== undefined &&
+    status.origin !== status.targets.vmOrigin &&
+    absent(status.checks.environment_connection?.state)
+  );
+}
+
 export function normalizeAttestationOrigin(value: string): string {
   const url = new URL(value);
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
@@ -341,7 +354,11 @@ export class ClientAttestationGate {
             status.expiresAt === null ||
             !Number.isSafeInteger(status.expiresAt) ||
             status.expiresAt <= this.now() ||
-            !REQUIRED_CHECKS.every((key) => status.checks[key]?.state === "verified"))
+            !REQUIRED_CHECKS.every(
+              (key) =>
+                status.checks[key]?.state === "verified" ||
+                (key === "environment_connection" && unattestedEnvironment(status)),
+            ))
         )
           throw new Error("Complete, fresh device verification is required.");
         const expiresAt =
@@ -357,7 +374,11 @@ export class ClientAttestationGate {
           message: error instanceof Error ? error.message : "Verification failed.",
           verifiedAt: null,
           expiresAt: null,
-          checks: {},
+          // Keep only the verifier's policy classification that this environment is outside
+          // the attestation scope; every proof result is discarded.
+          checks: unattestedEnvironment(entry.status)
+            ? { environment_connection: entry.status.checks.environment_connection! }
+            : {},
           ...(entry.status.targets ? { targets: entry.status.targets } : {}),
         };
         entry.deadline = 0;

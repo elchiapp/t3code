@@ -330,7 +330,7 @@ export function attestationReport(
       : tone === "red"
         ? issue.summary
         : tone === "gray"
-          ? "Verification is not available for this selection."
+          ? "No attestation applies to this environment and AI service. This is not a failure."
           : tone === "yellow"
             ? "Hardware checks passed. Software and request routing remain trusted assumptions."
             : "The available checks passed.";

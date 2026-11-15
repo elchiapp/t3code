@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { createCertificateVerifier, createDesktopVerifier } from "./desktopVerifier.ts";
-import { ClientAttestationGate } from "@t3tools/client-runtime/attestation";
+import { ClientAttestationGate, attestationReport } from "@t3tools/client-runtime/attestation";
 
 const origin = "https://vm.example:8446";
 const key = "a".repeat(64);
@@ -219,5 +219,158 @@ describe("desktop device verifier boundary", () => {
       },
     });
     expect((await verify({ origin })).phase).toBe("failed");
+  });
+});
+
+describe("composer status for environments and providers without a TEE", () => {
+  const tinfoilPolicy = { ...policy, inferenceOrigin: "https://inference.example" };
+  const blockedProof = () => ({
+    ...proof(),
+    ready: false,
+    checks: { ...proof().checks, inference: { state: "approval_required" } },
+  });
+  const setup = (readStatus: () => Promise<unknown> = async () => proof()) => {
+    const verify = createDesktopVerifier({
+      ...services(),
+      readPolicy: async () => tinfoilPolicy,
+      readStatus,
+    });
+    const gate = new ClientAttestationGate(
+      verify,
+      () => 0,
+      () => 0,
+    );
+    let confirmations = 0;
+    gate.setOverrideConfirmation(async () => {
+      confirmations++;
+      return false;
+    });
+    let reviews = 0;
+    gate.onVersionReviewRequired(() => {
+      reviews++;
+    });
+    const report = (target: string, instanceId: string, label: string) => {
+      const status = gate.get(target, instanceId);
+      return attestationReport(status, status.phase === "verified", "Mac", { instanceId, label });
+    };
+    return { gate, report, confirmations: () => confirmations, reviews: () => reviews };
+  };
+  const neutral = (report: ReturnType<ReturnType<typeof setup>["report"]>) => {
+    expect(report.tone).toBe("gray");
+    expect(report.actionLabel).toBeUndefined();
+    expect(report.needsApproval).toBe(false);
+    expect(report.reviewComponents).toEqual([]);
+    expect(report.label).not.toMatch(/fail|issue/i);
+    expect(report.summary).not.toMatch(/fail(ed)?\b(?!ure\.)|did not complete/i);
+  };
+
+  const directProviders = [
+    { instanceId: "claudeAgent", label: "Claude" },
+    { instanceId: "codex", label: "Codex" },
+  ] as const;
+
+  it.each(directProviders)(
+    "local Mac + $label is neutral and sends without an override",
+    async ({ instanceId, label }) => {
+      for (const readStatus of [async () => proof(), async () => blockedProof()]) {
+        const local = "http://127.0.0.1:3219";
+        const t = setup(readStatus);
+        const authorization = await t.gate.authorizeWithOverride(local, "chat", instanceId);
+        expect(authorization.allowed).toBe(true);
+        expect(authorization.requiresOverride).toBe(false);
+        expect(t.confirmations()).toBe(0);
+        expect(t.reviews()).toBe(0);
+        expect(t.gate.hasOverride(local, "chat", instanceId)).toBe(false);
+        const report = t.report(local, instanceId, label);
+        neutral(report);
+        expect(report.label).toBe(`Local device · ${label}: no TEE`);
+      }
+    },
+  );
+
+  it.each(directProviders)(
+    "another Mac outside the attestation policy + $label is neutral, even after a verifier error",
+    async ({ instanceId, label }) => {
+      // e.g. the Pro opened from the Air over Tailscale while the Tinfoil proof is healthy.
+      const mac = "http://100.64.0.2:3773";
+      let broken = false;
+      const t = setup(async () => {
+        if (broken) throw new Error("Proof service unavailable");
+        return proof();
+      });
+      expect((await t.gate.authorizeWithOverride(mac, "chat", instanceId)).allowed).toBe(true);
+      expect(t.confirmations()).toBe(0);
+      neutral(t.report(mac, instanceId, label));
+      expect(t.report(mac, instanceId, label).sections[0]!.result).toBe("Not attested");
+      broken = true;
+      await t.gate.refresh(mac);
+      expect((await t.gate.authorizeWithOverride(mac, "chat", instanceId)).allowed).toBe(true);
+      expect(t.confirmations()).toBe(0);
+      neutral(t.report(mac, instanceId, label));
+    },
+  );
+
+  it("local Mac + Tinfoil waiting for approval stays blocked with the approval review", async () => {
+    const local = "http://127.0.0.1:3219";
+    const t = setup(async () => blockedProof());
+    const authorization = await t.gate.authorizeWithOverride(local, "chat", "tinfoil");
+    expect(authorization.allowed).toBe(false);
+    expect(authorization.requiresOverride).toBe(false);
+    expect(t.reviews()).toBe(1);
+    expect(t.confirmations()).toBe(0);
+    const report = t.report(local, "tinfoil", "Tinfoil");
+    expect(report.tone).toBe("red");
+    expect(report.needsApproval).toBe(true);
+    expect(report.reviewComponents).toContain("inference-release");
+    expect(report.label).toBe("Tinfoil update needs approval");
+    expect(report.actionLabel).toBe("Review update");
+  });
+
+  it("another Mac + Tinfoil waiting for approval stays blocked", async () => {
+    const mac = "http://100.64.0.2:3773";
+    const t = setup(async () => blockedProof());
+    expect((await t.gate.authorizeWithOverride(mac, "chat", "tinfoil")).allowed).toBe(false);
+    expect(t.reviews()).toBe(1);
+    expect(t.report(mac, "tinfoil", "Tinfoil").actionLabel).toBe("Review update");
+  });
+
+  it("the attested VM with failing hardware is still a failure for every provider", async () => {
+    const t = setup(async () => ({
+      ...proof(),
+      ready: false,
+      checks: { ...proof().checks, hardware: { state: "failed", detail: "Bad signature" } },
+    }));
+    for (const [instanceId, label] of [
+      ["claudeAgent", "Claude"],
+      ["tinfoil", "Tinfoil"],
+    ] as const) {
+      expect((await t.gate.authorizeWithOverride(origin, "chat", instanceId)).allowed).toBe(false);
+      expect(t.gate.canProceed(origin, instanceId)).toBe(false);
+      const report = t.report(origin, instanceId, label);
+      expect(report.tone).toBe("red");
+      expect(report.label).toBe("VM hardware verification failed");
+      expect(report.actionLabel).toBe("Review issue");
+    }
+    expect(t.confirmations()).toBeGreaterThan(0);
+  });
+
+  it("the attested VM cannot be passed off as an unattested environment", async () => {
+    const gate = new ClientAttestationGate(
+      async () => ({
+        origin,
+        phase: "verified",
+        message: "Verified",
+        verifiedAt: 0,
+        expiresAt: 60_000,
+        targets: { vmOrigin: origin, proxyOrigin: policy.modelOrigin, inferenceProviderIds: [] },
+        checks: { ...proof().checks, environment_connection: { state: "not_configured" } },
+      }),
+      () => 0,
+      () => 0,
+    );
+    const status = await gate.refresh(origin);
+    expect(status.phase).toBe("failed");
+    expect(status.checks).toEqual({});
+    expect(gate.canProceed(origin, "claudeAgent")).toBe(false);
   });
 });

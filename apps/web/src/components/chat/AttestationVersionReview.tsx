@@ -20,6 +20,12 @@ function safeLink(value: string): boolean {
     return false;
   }
 }
+/** Releases reviews nobody is deciding; a running decision keeps its review. */
+function cancelIdleReviews(reviews: ReadonlyArray<Review>, deciding: ReadonlySet<string>) {
+  for (const review of reviews)
+    if (!deciding.has(review.id))
+      void decideAttestationVersion({ reviewId: review.id, action: "cancel" }).catch(() => {});
+}
 const allComponents: ReadonlyArray<Review["component"]> = ["vm-firmware", "inference-release"];
 function reviewName(review: Review) {
   return review.component === "vm-firmware" ? "Private server" : review.vendor;
@@ -51,6 +57,10 @@ export function AttestationVersionReview({
   const generation = useRef(0);
   const inspected = useRef(false);
   const previousApproval = useRef(false);
+  // Reviews whose decision is already running. The system password prompt takes focus,
+  // which can close this popover; cancelling then would drop an approval the user just
+  // authenticated for, and the next review would ask again forever.
+  const deciding = useRef(new Set<string>());
   const available = canReviewAttestationVersions();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Closing the review cancels native authentication and invalidates any in-flight proof lookup.
   useEffect(() => {
@@ -59,14 +69,12 @@ export function AttestationVersionReview({
       mounted.current = false;
       inspected.current = false;
       generation.current++;
-      for (const review of current.current)
-        void decideAttestationVersion({ reviewId: review.id, action: "cancel" }).catch(() => {});
+      cancelIdleReviews(current.current, deciding.current);
     };
   }, []);
   const load = async () => {
     const request = ++generation.current;
-    for (const review of current.current)
-      void decideAttestationVersion({ reviewId: review.id, action: "cancel" }).catch(() => {});
+    cancelIdleReviews(current.current, deciding.current);
     current.current = [];
     const next = await reviewAttestationVersions(origin);
     if (!mounted.current || request !== generation.current) {
@@ -122,7 +130,10 @@ export function AttestationVersionReview({
           }
           selected = next;
         }
-        const result = await decideAttestationVersion({ reviewId: selected.id, action });
+        deciding.current.add(selected.id);
+        const result = await decideAttestationVersion({ reviewId: selected.id, action }).finally(
+          () => deciding.current.delete(selected.id),
+        );
         if (!mounted.current) return;
         if (result === "cancelled") setMessage("Cancelled.");
         else setMessage("Saved. Checking your connection…");

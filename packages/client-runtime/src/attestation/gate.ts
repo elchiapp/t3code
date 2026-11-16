@@ -8,6 +8,7 @@ import type { AttestationRequest, AttestationStatus, DesktopBridge } from "@t3to
 import * as Effect from "effect/Effect";
 export { withClientAttestationThread } from "./commands.ts";
 export { attestationReport, type AttestationProvider } from "./report.ts";
+export { localAttestationOrigin } from "./scope.ts";
 export {
   canReviewAttestationVersions,
   reviewAttestationVersions,

@@ -3,6 +3,7 @@ import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaGetter from "effect/SchemaGetter";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -442,6 +443,27 @@ const LenientThreadOpens = Schema.NullOr(OrchestrationV2ThreadOpens).pipe(
   Schema.catchDecoding(() => Effect.succeedSome(null)),
 );
 
+/**
+ * Why the last automatic or requested title generation did not produce a title.
+ * The thread keeps its previous (fallback) title; this is cleared by a successful
+ * generation, a manual rename or a new generation request.
+ */
+export const OrchestrationV2TitleGenerationFailureReason = Schema.Literals([
+  "attestation_blocked",
+  "provider_error",
+]);
+export type OrchestrationV2TitleGenerationFailureReason =
+  typeof OrchestrationV2TitleGenerationFailureReason.Type;
+export const OrchestrationV2TitleGenerationFailure = Schema.Struct({
+  requestId: CommandId,
+  kind: Schema.Literals(["initial", "regenerate"]),
+  reason: OrchestrationV2TitleGenerationFailureReason,
+  /** Short, user-facing explanation without credentials. */
+  message: TrimmedNonEmptyString,
+});
+export type OrchestrationV2TitleGenerationFailure =
+  typeof OrchestrationV2TitleGenerationFailure.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -505,6 +527,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
       }),
     ),
   ),
+  titleGenerationFailure: Schema.optional(Schema.NullOr(OrchestrationV2TitleGenerationFailure)),
   rollbackRequestId: Schema.optional(CommandId),
   rollbackFailure: Schema.optional(
     Schema.NullOr(
@@ -2178,6 +2201,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
       }),
     ),
   ),
+  titleGenerationFailure: Schema.optional(Schema.NullOr(OrchestrationV2TitleGenerationFailure)),
   deletedAt: Schema.NullOr(Schema.DateTimeUtc),
 });
 export type OrchestrationV2ThreadShell = typeof OrchestrationV2ThreadShell.Type;
@@ -3157,6 +3181,9 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     requestId: CommandId,
     title: Schema.optional(TrimmedNonEmptyString),
+    failure: Schema.optional(
+      OrchestrationV2TitleGenerationFailure.mapFields(Struct.omit(["requestId"])),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.runtime-mode.set"),

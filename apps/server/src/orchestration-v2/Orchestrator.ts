@@ -4174,9 +4174,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ],
                 }),
             ...(command.regenerateTitle === true
-              ? { titleRegeneration: { requestId: command.commandId, startedAt: now } }
+              ? {
+                  titleRegeneration: { requestId: command.commandId, startedAt: now },
+                  titleGenerationFailure: null,
+                }
               : command.regenerateTitle === false || command.title !== undefined
-                ? { titleRegeneration: null }
+                ? { titleRegeneration: null, titleGenerationFailure: null }
                 : {}),
             updatedAt: now,
           };
@@ -4409,6 +4412,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ...thread,
                 ...(command.title === undefined ? {} : { title: command.title }),
                 titleRegeneration: null,
+                // A failed generation keeps the fallback title but records why, so the
+                // client can explain it and offer a retry after a refresh.
+                titleGenerationFailure:
+                  command.failure === undefined
+                    ? null
+                    : { requestId: command.requestId, ...command.failure },
                 updatedAt: now,
               }
             : thread;
@@ -6107,6 +6116,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...projection.thread,
         title: command.titleSeed ?? projection.thread.title,
         titleRegeneration: { requestId: command.commandId, startedAt: now },
+        titleGenerationFailure: null,
         updatedAt: now,
       };
       const event = yield* emit(

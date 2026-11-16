@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
+  type OrchestrationV2TitleGenerationFailure,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -42,6 +43,8 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { ConnectedTitleGenerationFailureNotice } from "./TitleGenerationFailureNotice";
+import { useEnvironment } from "../../state/environments";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -56,6 +59,9 @@ interface ChatHeaderProps {
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  /** Persisted reason the last title generation kept the fallback title. */
+  titleGenerationFailure?: OrchestrationV2TitleGenerationFailure | null | undefined;
+  titleRegenerating?: boolean | undefined;
 }
 
 function resolveRenameCommit(input: {
@@ -81,7 +87,10 @@ export const ChatHeader = memo(function ChatHeader({
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
+  titleGenerationFailure,
+  titleRegenerating = false,
 }: ChatHeaderProps) {
+  const environmentLabel = useEnvironment(activeThreadEnvironmentId)?.label;
   const activeProjectName = activeProject?.isScratch ? "No project" : activeProject?.title;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
@@ -191,6 +200,22 @@ export const ChatHeader = memo(function ChatHeader({
         toastManager.add({
           type: "error",
           title: "Failed to rename thread",
+          description: error instanceof Error ? error.message : "An error occurred.",
+        });
+      }
+    });
+  };
+  const retryTitleGeneration = () => {
+    if (!readEnvironmentScope(activeThreadEnvironmentId, AuthOrchestrationOperateScope)) return;
+    void updateThreadMetadata({
+      environmentId: activeThreadEnvironmentId,
+      input: { threadId: activeThreadId, regenerateTitle: true },
+    }).then((result) => {
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add({
+          type: "error",
+          title: "Failed to retry the thread title",
           description: error instanceof Error ? error.message : "An error occurred.",
         });
       }
@@ -381,6 +406,16 @@ export const ChatHeader = memo(function ChatHeader({
               <TooltipPopup side="top">{activeThreadTitle}</TooltipPopup>
             </Tooltip>
           )}
+          {renamingTitle === null && isServerThread && titleGenerationFailure ? (
+            <ConnectedTitleGenerationFailureNotice
+              environmentId={activeThreadEnvironmentId}
+              environmentLabel={environmentLabel}
+              failure={titleGenerationFailure}
+              regenerating={titleRegenerating}
+              canRetry={canOperateThread}
+              onRetry={retryTitleGeneration}
+            />
+          ) : null}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <Tooltip>
               <TooltipTrigger render={<Badge variant="info" size="sm" />}>

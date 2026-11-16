@@ -51,6 +51,7 @@ import {
   ShieldQuestionIcon,
   SquarePenIcon,
   TerminalIcon,
+  TriangleAlertIcon,
   Undo2Icon,
   UserRoundIcon,
   XIcon,
@@ -1771,6 +1772,26 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               >
                 {thread.title}
               </span>
+              {thread.titleGenerationFailure != null && thread.titleRegeneration == null ? (
+                // Not a button: the row is the interactive element; the thread header explains and retries.
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <span
+                        role="img"
+                        data-title-generation-failure={thread.titleGenerationFailure.reason}
+                        aria-label="Title not generated"
+                        className="shrink-0 text-warning"
+                      />
+                    }
+                  >
+                    <TriangleAlertIcon aria-hidden className="size-3" />
+                  </TooltipTrigger>
+                  <TooltipPopup side="top">
+                    Title not generated. Open the thread for details and to retry.
+                  </TooltipPopup>
+                </Tooltip>
+              ) : null}
               <span id={`${props.resultId}-pr`} className="contents">
                 <ThreadSearchPullRequestNumber
                   thread={thread}

@@ -11,8 +11,14 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
+  TextGenerationError,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -51,6 +57,7 @@ const adapter = {
 function makeHarness(
   options: {
     readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
+    readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
   } = {},
 ) {
   const layerDatabase = SqlitePersistence.layerMemory;
@@ -60,7 +67,7 @@ function makeHarness(
     layerRegistry,
     { databaseLayer: layerDatabase, runEffectWorker: false },
   );
-  const layerServerSettings = ServerSettings.layerTest({});
+  const layerServerSettings = ServerSettings.layerTest(options.settings ?? {});
   const layerThreadManagement = ThreadManagement.layer.pipe(
     Layer.provide(layerOrchestrator),
     Layer.provide(layerServerSettings),
@@ -540,7 +547,200 @@ describe("ThreadTitleRegenerationService", () => {
         const projection = yield* threads.getThreadProjection(threadId);
         assert.equal(projection.thread.title, "Seed title");
         assert.isNotOk(projection.thread.titleRegeneration);
+        assert.equal(projection.thread.titleGenerationFailure?.reason, "provider_error");
+        assert.equal(projection.thread.titleGenerationFailure?.kind, "regenerate");
+        assert.include(projection.thread.titleGenerationFailure?.message, "model unavailable");
       }).pipe(Effect.provide(harness.layer));
     }),
   );
+
+  // Air incident 2026-11-16: the title model (Tinfoil via the local attestation gate) was refused
+  // with a 503 while the conversation itself ran on Codex. The failure was only logged.
+  const attestationBlocked503 = new TextGenerationError({
+    operation: "generateThreadTitle",
+    detail:
+      "Codex CLI command failed: ERROR: unexpected status 503 Service Unavailable: Attestation blocked: inference; open http://127.0.0.1:3420/ for evidence status., url: http://127.0.0.1:3420/v1/responses",
+  });
+  // Like the Macs: Tinfoil is a Codex-driven instance routed through the local attestation gate.
+  const tinfoilTitles = {
+    providerInstances: {
+      [ProviderInstanceId.make("tinfoil")]: {
+        driver: ProviderDriverKind.make("codex"),
+        displayName: "Tinfoil",
+        enabled: true,
+        config: {},
+      },
+    },
+    textGenerationModelSelection: {
+      instanceId: ProviderInstanceId.make("tinfoil"),
+      model: "glm-5-3",
+    },
+  } as const;
+
+  it.effect(
+    "persists an attestation-blocked initial title failure, keeps the fallback title and recovers on retry",
+    () =>
+      Effect.gen(function* () {
+        let gateOpen = false;
+        const attempts = yield* Queue.unbounded<void>();
+        const harness = makeHarness({
+          settings: tinfoilTitles,
+          generateTitle: () =>
+            gateOpen
+              ? Effect.succeed({ title: "QVAC Dictate Linux bugs and UX" })
+              : Queue.offer(attempts, undefined).pipe(
+                  Effect.andThen(Effect.fail(attestationBlocked503)),
+                ),
+        });
+        yield* Effect.gen(function* () {
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+          const sql = yield* SqlClient.SqlClient;
+          const threadId = yield* createThread({
+            command: "command:title:gate:create",
+            thread: "thread:title:gate",
+          });
+          const fallback = "I should be able to start testing today @Costin. w...";
+          const requestId = CommandId.make("command:title:gate:message");
+          const messageId = MessageId.make("command:title:gate:message:message");
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: requestId,
+            threadId,
+            messageId,
+            text: "I should be able to start testing today @Costin. which Linux bugs are open?",
+            titleSeed: fallback,
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "defer_start" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          // The automatic path retries twice with backoff before giving up.
+          const run = yield* titleRegeneration
+            .execute({ threadId, requestId, kind: { type: "initial", messageId } })
+            .pipe(Effect.forkChild);
+          // Each refused attempt schedules the next one after a backoff; advance past it.
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            yield* Queue.take(attempts);
+            if (attempt < 3) yield* TestClock.adjust("10 seconds");
+          }
+          yield* Fiber.join(run);
+
+          assert.equal(harness.generateThreadTitle.mock.calls.length, 3);
+          const failed = yield* threads.getThreadProjection(threadId);
+          assert.equal(failed.thread.title, fallback);
+          assert.isNotOk(failed.thread.titleRegeneration);
+          const failure = failed.thread.titleGenerationFailure;
+          assert.equal(failure?.requestId, requestId);
+          assert.equal(failure?.kind, "initial");
+          assert.equal(failure?.reason, "attestation_blocked");
+          assert.include(failure?.message, "tinfoil (glm-5-3)");
+          assert.include(failure?.message, "(inference)");
+          assert.notInclude(failure?.message, "http");
+
+          // Persisted with the thread, so a refresh or a missed notification does not lose it.
+          const rows = yield* sql<{ readonly payload: string }>`
+            SELECT payload_json AS payload FROM orchestration_v2_projection_threads
+            WHERE thread_id = ${threadId}
+          `;
+          assert.equal(
+            JSON.parse(rows[0]!.payload).titleGenerationFailure?.reason,
+            "attestation_blocked",
+          );
+
+          // Retry (what the header button dispatches) clears the failure while it runs...
+          gateOpen = true;
+          const retry = yield* armRegeneration({ command: "command:title:gate:retry", threadId });
+          const retrying = yield* threads.getThreadProjection(threadId);
+          assert.isNotOk(retrying.thread.titleGenerationFailure);
+          assert.equal(retrying.thread.titleRegeneration?.requestId, retry);
+          // ...and a successful generation lands the title with no failure left behind.
+          yield* titleRegeneration.execute({
+            threadId,
+            requestId: retry,
+            kind: { type: "regenerate" },
+          });
+          const recovered = yield* threads.getThreadProjection(threadId);
+          assert.equal(recovered.thread.title, "QVAC Dictate Linux bugs and UX");
+          assert.isNotOk(recovered.thread.titleGenerationFailure);
+          assert.isNotOk(recovered.thread.titleRegeneration);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect("persists a manual regeneration failure and clears it on rename", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({
+        settings: tinfoilTitles,
+        generateTitle: () => Effect.fail(attestationBlocked503),
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:title:manual:create",
+          thread: "thread:title:manual",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:manual:message",
+          threadId,
+          text: "Some conversation",
+        });
+        const requestId = yield* armRegeneration({ command: "command:title:manual:1", threadId });
+        yield* titleRegeneration.execute({ threadId, requestId, kind: { type: "regenerate" } });
+
+        const failed = yield* threads.getThreadProjection(threadId);
+        assert.equal(failed.thread.title, "Seed title");
+        assert.equal(failed.thread.titleGenerationFailure?.kind, "regenerate");
+        assert.equal(failed.thread.titleGenerationFailure?.reason, "attestation_blocked");
+
+        yield* threads.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("command:title:manual:rename"),
+          threadId,
+          title: "Named by hand",
+        });
+        const renamed = yield* threads.getThreadProjection(threadId);
+        assert.equal(renamed.thread.title, "Named by hand");
+        assert.isNotOk(renamed.thread.titleGenerationFailure);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+});
+
+describe("describeTitleGenerationFailure", () => {
+  it("classifies the gate's 503 as attestation blocked without leaking the URL", () => {
+    const failure = ThreadTitleRegeneration.describeTitleGenerationFailure({
+      cause: Cause.fail(
+        new TextGenerationError({
+          operation: "generateThreadTitle",
+          detail:
+            "ERROR: unexpected status 503 Service Unavailable: Attestation blocked: inference; open http://127.0.0.1:3420/ for evidence status.",
+        }),
+      ),
+      modelSelection: { instanceId: "tinfoil", model: "glm-5-3" },
+    });
+    assert.equal(failure.reason, "attestation_blocked");
+    assert.equal(
+      failure.message,
+      "Title generation uses tinfoil (glm-5-3), and its attestation gate blocked the request (inference). A pending attestation update may need review. The previous title was kept.",
+    );
+  });
+
+  it("keeps other failures as provider errors and redacts credentials", () => {
+    const failure = ThreadTitleRegeneration.describeTitleGenerationFailure({
+      cause: Cause.fail(
+        new TextGenerationError({
+          operation: "generateThreadTitle",
+          detail: "401 Unauthorized for Bearer abc.def-123 with sk-live_0123456789abcdef",
+        }),
+      ),
+    });
+    assert.equal(failure.reason, "provider_error");
+    assert.include(failure.message, "401 Unauthorized");
+    assert.notInclude(failure.message, "abc.def-123");
+    assert.notInclude(failure.message, "0123456789abcdef");
+  });
 });

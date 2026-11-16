@@ -9,6 +9,7 @@ import {
   type RunId,
   type ServerSettingsError,
   type ThreadId,
+  TextGenerationError,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -17,6 +18,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -26,6 +28,63 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 import { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
 export { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
+
+const MAX_FAILURE_MESSAGE = 280;
+
+const redact = (text: string) =>
+  text
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "$1 [redacted]")
+    .replace(/\b(sk|pk|rk|ghp|gho|ghs|xox[abpr])[-_][A-Za-z0-9_-]{8,}/g, "[redacted]")
+    .replace(/([?&](?:key|token|secret|api_key|access_token)=)[^&\s]+/gi, "$1[redacted]")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const isTextGenerationError = Schema.is(TextGenerationError);
+
+const failureDetail = (cause: Cause.Cause<unknown>): string => {
+  const error = Cause.squash(cause);
+  if (isTextGenerationError(error)) return error.detail;
+  if (error instanceof Error) return error.message;
+  return String(error);
+};
+
+/**
+ * Turns a title-generation failure into the persisted, user-facing failure state.
+ * An attestation gate refusing the request (HTTP 503 "Attestation blocked") is
+ * reported as such: the fix is reviewing the pending attestation update, not
+ * switching providers.
+ */
+export function describeTitleGenerationFailure(input: {
+  readonly cause: Cause.Cause<unknown>;
+  readonly modelSelection?: { readonly instanceId: string; readonly model: string } | undefined;
+}): {
+  readonly reason: "attestation_blocked" | "provider_error";
+  readonly message: string;
+} {
+  const detail = redact(failureDetail(input.cause));
+  const via =
+    input.modelSelection === undefined
+      ? "the title model"
+      : `${input.modelSelection.instanceId} (${input.modelSelection.model})`;
+  const blocked = /attestation blocked:?\s*([a-z_,\s]*?)(?:;|\.|,\s*url|$)/i.exec(detail);
+  if (blocked !== null) {
+    const checks = blocked[1]?.trim();
+    return {
+      reason: "attestation_blocked",
+      message: `Title generation uses ${via}, and its attestation gate blocked the request${
+        checks ? ` (${checks})` : ""
+      }. A pending attestation update may need review. The previous title was kept.`.slice(
+        0,
+        MAX_FAILURE_MESSAGE,
+      ),
+    };
+  }
+  const summary = detail.length === 0 ? "no error detail" : detail;
+  return {
+    reason: "provider_error",
+    message: `Title generation with ${via} failed: ${summary}`.slice(0, MAX_FAILURE_MESSAGE),
+  };
+}
 
 export class ThreadTitleRegenerationService extends Context.Service<
   ThreadTitleRegenerationService,
@@ -57,6 +116,11 @@ const make = Effect.gen(function* () {
     readonly threadId: ThreadId;
     readonly requestId: CommandId;
     readonly title?: string;
+    readonly failure?: {
+      readonly kind: "initial" | "regenerate";
+      readonly reason: "attestation_blocked" | "provider_error";
+      readonly message: string;
+    };
   }) =>
     threads
       .dispatch({
@@ -65,6 +129,7 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
         requestId: input.requestId,
         ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.failure === undefined ? {} : { failure: input.failure }),
       })
       .pipe(Effect.asVoid);
 
@@ -110,9 +175,15 @@ const make = Effect.gen(function* () {
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
+    let modelSelection: { readonly instanceId: string; readonly model: string } | undefined;
     const outcome:
       | { readonly type: "stale" }
-      | { readonly type: "complete"; readonly title?: string } = yield* Effect.gen(function* () {
+      | { readonly type: "complete"; readonly title?: string }
+      | {
+          readonly type: "failed";
+          readonly reason: "attestation_blocked" | "provider_error";
+          readonly message: string;
+        } = yield* Effect.gen(function* () {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
         ["messages"],
@@ -167,6 +238,7 @@ const make = Effect.gen(function* () {
       const worktreeExists =
         worktreePath !== null &&
         (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
+      modelSelection = settings.textGenerationModelSelection;
       const result = yield* textGeneration.generateThreadTitle({
         cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
         message: context.message,
@@ -194,11 +266,25 @@ const make = Effect.gen(function* () {
               threadId: input.threadId,
               requestId: input.requestId,
               cause,
-            }).pipe(Effect.as({ type: "complete" as const })),
+            }).pipe(
+              Effect.as({
+                type: "failed" as const,
+                ...describeTitleGenerationFailure({ cause, modelSelection }),
+              }),
+            ),
       ),
     );
 
     if (outcome.type === "stale") {
+      return;
+    }
+    if (outcome.type === "failed") {
+      // Keep the fallback title, but persist why so the client can explain it and retry.
+      yield* complete({
+        threadId: input.threadId,
+        requestId: input.requestId,
+        failure: { kind: input.kind.type, reason: outcome.reason, message: outcome.message },
+      });
       return;
     }
     yield* complete({

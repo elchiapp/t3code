@@ -3317,6 +3317,8 @@ export default function ChatView(props: ChatViewProps) {
               isServerThread={isServerThread}
               activeThreadTitle={activeThread.title}
               activeThreadLinkOrigin={activeThreadShell?.linkOrigin?.label ?? null}
+              titleGenerationFailure={activeThreadShell?.titleGenerationFailure ?? null}
+              titleRegenerating={activeThreadShell?.titleRegeneration != null}
               activeProject={activeProject ?? null}
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}

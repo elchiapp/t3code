@@ -1064,6 +1064,27 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     </span>
   );
   const accessibleTitle = isRenaming ? null : <span className="sr-only">{thread.title}</span>;
+  // Persisted title-generation failure; the thread header explains it and offers a retry.
+  const titleFailureMarker =
+    !isRenaming && thread.titleGenerationFailure != null && !isRegeneratingTitle ? (
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <span
+              role="img"
+              data-title-generation-failure={thread.titleGenerationFailure.reason}
+              aria-label="Title not generated"
+              className="shrink-0 text-warning"
+            />
+          }
+        >
+          <TriangleAlertIcon aria-hidden className="size-3" />
+        </TooltipTrigger>
+        <TooltipPopup side="top">
+          Title not generated. Open the thread for details and to retry.
+        </TooltipPopup>
+      </Tooltip>
+    ) : null;
 
   const prBadgeShape = supportsMultiplePullRequests
     ? resolveThreadPullRequestBadge(thread.pullRequests)
@@ -1269,6 +1290,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               )}
               {draftIndicator}
               {title}
+              {titleFailureMarker}
               {multiline ? titleLineIcons : null}
               {pinIndicator}
               {multiline ? null : terminalStatusIcon}
@@ -1594,6 +1616,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             </div>
             <div className="mt-1 flex min-w-0 items-center gap-1.5">
               {title}
+              {titleFailureMarker}
               {isRegeneratingTitle ? (
                 <span role="status" className="sr-only">
                   Regenerating title

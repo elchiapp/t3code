@@ -33,7 +33,13 @@ export function TitleGenerationFailureNotice({
   onRetry: () => void;
   environmentLabel?: string | undefined;
   /** Present when this client verifies the environment that generated the title. */
-  attestation?: { readonly origin: string; readonly vmOrigin?: string | undefined } | undefined;
+  attestation?:
+    | {
+        readonly origin: string;
+        readonly vmOrigin?: string | undefined;
+        readonly recheck?: (() => void) | undefined;
+      }
+    | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const label = regenerating ? "Generating title…" : titleGenerationFailureLabel(failure);
@@ -90,7 +96,7 @@ export function TitleGenerationFailureNotice({
                 </p>
                 <AttestationVersionReview
                   origin={reviewOrigin}
-                  onChanged={() => {}}
+                  onChanged={() => attestation?.recheck?.()}
                   components={["inference-release"]}
                   needsApproval
                 />
@@ -125,7 +131,11 @@ export function ConnectedTitleGenerationFailureNotice({
       attestation={
         attestation.origin === ""
           ? undefined
-          : { origin: attestation.origin, vmOrigin: attestation.status.targets?.vmOrigin }
+          : {
+              origin: attestation.origin,
+              vmOrigin: attestation.status.targets?.vmOrigin,
+              recheck: attestation.retry,
+            }
       }
     />
   );

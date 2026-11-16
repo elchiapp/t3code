@@ -29,6 +29,9 @@ const REQUIRED_CHECKS = [
   "environment_connection",
 ] as const;
 const MAX_LEASE_MS = 60_000;
+/** After an approval or revocation, re-check quickly until the verifier reflects it. */
+const VERSION_CHANGE_WINDOW_MS = 30_000;
+const VERSION_CHANGE_RECHECK_MS = 1_500;
 
 export function requiresVersionApproval(status: AttestationStatus): boolean {
   return attestationScope(status).required.some(
@@ -109,14 +112,22 @@ export class ClientAttestationGate {
   >();
   private readonly now: () => number;
   private readonly monotonic: () => number;
+  private readonly versionChangeRecheckMs: number;
+  private versionChangedAt = Number.NEGATIVE_INFINITY;
   constructor(
     verify: (request: AttestationRequest) => Promise<AttestationStatus>,
     now = Date.now,
     monotonic = () => performance.now(),
+    options: { readonly versionChangeRecheckMs?: number } = {},
   ) {
     this.verify = verify;
     this.now = now;
     this.monotonic = monotonic;
+    this.versionChangeRecheckMs = options.versionChangeRecheckMs ?? VERSION_CHANGE_RECHECK_MS;
+  }
+
+  private recentVersionChange(): boolean {
+    return this.monotonic() - this.versionChangedAt < VERSION_CHANGE_WINDOW_MS;
   }
 
   setDeviceVerifier(verify: (request: AttestationRequest) => Promise<AttestationStatus>): void {
@@ -138,6 +149,18 @@ export class ClientAttestationGate {
 
   invalidate(): void {
     this.setDeviceVerifier(this.verify);
+  }
+
+  /**
+   * An approved or revoked version changes what the verifier accepts. Check every watched
+   * environment now instead of on the next scheduled check, and keep re-checking briefly:
+   * the verifier can still be finishing a check that started before the decision was saved.
+   */
+  versionsChanged(): void {
+    this.versionChangedAt = this.monotonic();
+    this.invalidate();
+    for (const [origin, entry] of this.entries)
+      if (entry.listeners.size > 0) void this.refresh(origin, true);
   }
 
   setOverrideConfirmation(
@@ -412,8 +435,17 @@ export class ClientAttestationGate {
     const provider =
       instanceId ??
       (threadId ? this.threadProviders.get(JSON.stringify([origin, threadId])) : undefined);
-    const initial = this.get(origin, provider);
-    if (requiresVersionApproval(initial)) return this.versionApprovalBlocked(origin, initial);
+    let initial = this.get(origin, provider);
+    if (requiresVersionApproval(initial)) {
+      // The cached result may predate an approval made moments ago; only a fresh check may block.
+      await this.refresh(origin, true);
+      initial = this.get(origin, provider);
+      if (requiresVersionApproval(initial) && this.recentVersionChange()) {
+        await this.refresh(origin, true);
+        initial = this.get(origin, provider);
+      }
+      if (requiresVersionApproval(initial)) return this.versionApprovalBlocked(origin, initial);
+    }
     if (
       this.canProceed(origin, provider) &&
       attestationScope(initial).required.every((key) => absent(initial.checks[key]?.state))
@@ -496,7 +528,9 @@ export class ClientAttestationGate {
     const delay =
       entry.status.phase === "verified" && entry.status.expiresAt !== null
         ? Math.min(10_000, Math.max(1_000, entry.status.expiresAt - this.now() - 10_000))
-        : 15_000;
+        : this.recentVersionChange()
+          ? this.versionChangeRecheckMs
+          : 15_000;
     const timer = new AbortController();
     entry.timer = timer;
     void Effect.runPromise(
@@ -534,4 +568,4 @@ export const clientAttestation = new ClientAttestationGate(async (request) => {
   return bridge.getAttestationStatus(request);
 });
 
-desktopBridge()?.onAttestationVersionsChanged?.(() => clientAttestation.invalidate());
+desktopBridge()?.onAttestationVersionsChanged?.(() => clientAttestation.versionsChanged());

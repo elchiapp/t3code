@@ -531,4 +531,87 @@ describe("client attestation gate", () => {
     expect(authorization.requiresOverride).toBe(false);
     expect(authorization.status.phase).toBe("verified");
   });
+
+  describe("after an update approval", () => {
+    const local = "http://127.0.0.1:3773";
+    const targets = {
+      vmOrigin: origin,
+      proxyOrigin: "https://host.example:8447",
+      inferenceProviderIds: ["tinfoil"],
+    };
+    const verified = (): AttestationStatus => ({
+      ...good(),
+      origin: local,
+      targets,
+      checks: { ...good().checks, "inference:tinfoil": { state: "verified" } },
+    });
+    const needsApproval = (): AttestationStatus => ({
+      ...verified(),
+      phase: "failed",
+      message: "A changed TEE build requires approval.",
+      checks: {
+        ...verified().checks,
+        inference: { state: "approval_required" },
+        "inference:tinfoil": { state: "approval_required" },
+      },
+    });
+
+    it("re-checks before blocking a send instead of trusting the cached approval request", async () => {
+      let approved = false;
+      const gate = make(async () => (approved ? verified() : needsApproval()));
+      let reviews = 0;
+      gate.onVersionReviewRequired(() => {
+        reviews++;
+      });
+      await gate.refresh(local);
+      expect(gate.get(local, "tinfoil").checks.inference?.state).toBe("approval_required");
+
+      approved = true; // Saved in the native review; no manual "Check again".
+      const authorization = await gate.authorizeWithOverride(local, "chat", "tinfoil");
+      expect(authorization.allowed).toBe(true);
+      expect(reviews).toBe(0);
+    });
+
+    it("still blocks the send and asks for review when the fresh check needs approval", async () => {
+      const gate = make(async () => needsApproval());
+      let reviews = 0;
+      gate.onVersionReviewRequired(() => {
+        reviews++;
+      });
+      await gate.refresh(local);
+      const authorization = await gate.authorizeWithOverride(local, "chat", "tinfoil");
+      expect(authorization.allowed).toBe(false);
+      expect(reviews).toBe(1);
+    });
+
+    it("picks up an approval on its own even if the first check after it is stale", async () => {
+      let approved = false;
+      let staleAfterApproval = 1;
+      const gate = new ClientAttestationGate(
+        async () => {
+          if (!approved) return needsApproval();
+          // The verifier may finish a check that started before the decision was saved.
+          if (staleAfterApproval-- > 0) return needsApproval();
+          return verified();
+        },
+        () => 0,
+        () => 0,
+        { versionChangeRecheckMs: 1 },
+      );
+      const updates: string[] = [];
+      const recovered = new Promise<void>((resolve) => {
+        gate.subscribe(local, () => {
+          const state = gate.get(local, "tinfoil").checks.inference?.state ?? "none";
+          updates.push(state);
+          if (state === "verified") resolve();
+        });
+      });
+      await gate.refresh(local);
+      approved = true;
+      gate.versionsChanged();
+      await recovered;
+      expect(gate.canProceed(local, "tinfoil")).toBe(true);
+      expect(updates).toContain("approval_required");
+    });
+  });
 });

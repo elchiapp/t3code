@@ -31,7 +31,10 @@ it.each([
   expect(config.ios?.bundleIdentifier).toBe(identifier);
   expect(config.android?.package).toBe(identifier);
   expect(config.updates?.enabled).toBe(false);
-  expect(config.extra?.eas).toBeUndefined();
+  expect(config.extra?.eas).toEqual({
+    projectId: "20c376d3-10e2-4878-ab88-b2ccf194ce23",
+    observe: { endpointUrl: "https://observe.invalid" },
+  });
   expect(config.extra?.clerk.publishableKey).toBeNull();
   expect(config.ios?.associatedDomains).toEqual([]);
 });

@@ -511,7 +511,12 @@ config.ios = {
 config.updates = { enabled: false };
 config.extra = {
   ...config.extra,
-  eas: undefined,
+  // expo-observe (upstream v0.1.9) aborts JS startup without a project ID. This ID belongs to no
+  // Expo project, and Observe's endpoint never resolves, so nothing reaches Expo.
+  eas: {
+    projectId: "20c376d3-10e2-4878-ab88-b2ccf194ce23",
+    observe: { endpointUrl: "https://observe.invalid" },
+  },
   relay: { url: null },
   clerk: { publishableKey: null, jwtTemplate: null },
   observability: { tracesUrl: null, tracesDataset: null, tracesToken: null },

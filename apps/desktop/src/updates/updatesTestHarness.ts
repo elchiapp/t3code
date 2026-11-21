@@ -21,6 +21,8 @@ import * as DesktopUpdates from "./DesktopUpdates.ts";
 export const flushCallbacks = Effect.yieldNow;
 
 export interface UpdatesHarnessOptions {
+  readonly privateChannel?: boolean;
+  readonly installPreflight?: ElectronUpdater.ElectronUpdater["Service"]["installPreflight"];
   readonly checkForUpdates?: Effect.Effect<
     void,
     ElectronUpdater.ElectronUpdaterCheckForUpdatesError
@@ -76,6 +78,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   };
 
   const layerUpdater = Layer.succeed(ElectronUpdater.ElectronUpdater, {
+    ...(options.privateChannel ? { privateChannel: true } : {}),
+    ...(options.installPreflight ? { installPreflight: options.installPreflight } : {}),
     setFeedURL: (options) =>
       Effect.sync(() => {
         feedUrls.push(options);

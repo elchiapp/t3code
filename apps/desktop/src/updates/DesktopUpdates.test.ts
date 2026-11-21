@@ -80,6 +80,52 @@ const stableUpdateInfo = (
 };
 
 describe("DesktopUpdates", () => {
+  it.effect("checks the signed fork channel without an upstream update feed", () => {
+    const harness = makeHarness({
+      privateChannel: true,
+      appVersion: "0.1.11-turing.24",
+      env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        assert.equal((yield* updates.getState).status, "idle");
+        yield* updates.check("menu");
+        assert.equal(harness.checkCount(), 1);
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("leaves backends running when the private updater finds active turns", () => {
+    const cause = new Error("Finish the active T3 turns before installing the update.");
+    const harness = makeHarness({
+      privateChannel: true,
+      installPreflight: () =>
+        Effect.fail(
+          new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
+            channel: "stable",
+            cause,
+            isSilent: true,
+            isForceRunAfter: true,
+          }),
+        ),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+        yield* updates.install;
+        assert.deepEqual(harness.installSteps, []);
+        assert.include((yield* updates.getState).message ?? "", cause.message);
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect("updates Linux .deb installs and leaves other non-AppImage installs off", () =>
     Effect.gen(function* () {
       const linuxState = (packageType: string | undefined) =>

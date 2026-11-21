@@ -68,6 +68,19 @@ await buildVerificationRuntime({
   release: version + "-bundled",
   sdkRevision: lock.sdk_revision,
 });
+const helpers = NodePath.join(app, "Contents", "Helpers");
+const updater = NodePath.join(helpers, "T3 Attested Updates");
+await NodeFSP.mkdir(helpers, { recursive: true });
+await run("/usr/bin/xcrun", [
+  "swiftc",
+  "-O",
+  "-target",
+  "arm64-apple-macos13",
+  "-o",
+  updater,
+  NodePath.join(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "AirUpdates.swift"),
+]);
+await run("/usr/bin/codesign", ["--force", "--sign", identity, updater]);
 // Seal the app without re-signing the official Node executable or changing its JIT entitlements.
 await run(
   "/usr/bin/codesign",

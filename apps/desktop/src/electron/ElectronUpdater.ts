@@ -4,6 +4,14 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
+// @effect-diagnostics-next-line nodeBuiltinImport:off - The app's signed macOS installer must outlive Electron.
+import { execFile, spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - The installer is in the signed app bundle.
+import { existsSync } from "node:fs";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Resolve the bundle path before the desktop services start.
+import * as NodePath from "node:path";
+import * as Electron from "electron";
 import { AppImageUpdater, autoUpdater } from "electron-updater";
 
 type AutoUpdater = typeof autoUpdater;
@@ -78,6 +86,11 @@ export type ElectronUpdaterError = typeof ElectronUpdaterError.Type;
 export class ElectronUpdater extends Context.Service<
   ElectronUpdater,
   {
+    readonly privateChannel?: boolean;
+    readonly setPrivateChannelDataDirectory?: (directory: string) => void;
+    readonly installPreflight?: (
+      stateDir: string,
+    ) => Effect.Effect<void, ElectronUpdaterQuitAndInstallError>;
     readonly setFeedURL: (options: ElectronUpdaterFeedUrl) => Effect.Effect<void>;
     readonly setAutoDownload: (value: boolean) => Effect.Effect<void>;
     readonly setAutoInstallOnAppQuit: (value: boolean) => Effect.Effect<void>;
@@ -204,4 +217,149 @@ export const make = ElectronUpdater.of({
   }),
 });
 
-export const layer = Layer.succeed(ElectronUpdater, make);
+function attestedMacUpdater(): ElectronUpdater["Service"] | undefined {
+  if (process.platform !== "darwin" || process.arch !== "arm64" || !Electron.app.isPackaged) return;
+  const app = NodePath.resolve(process.execPath, "../../..");
+  const updater = NodePath.join(app, "Contents", "Helpers", "T3 Attested Updates");
+  if (
+    !/^\d+\.\d+\.\d+-turing\.\d+$/.test(Electron.app.getVersion()) ||
+    !existsSync(updater) ||
+    existsSync(NodePath.join(process.resourcesPath, "t3-attested-launch.json"))
+  )
+    return;
+
+  const events = new EventEmitter();
+  let availableVersion: string | undefined;
+  let prepared: { readonly version: string; readonly app: string } | undefined;
+  let stateDir: string | undefined;
+
+  const run = (arguments_: ReadonlyArray<string>, signal: AbortSignal) =>
+    new Promise<string>((resolve, reject) => {
+      execFile(updater, arguments_, { signal, timeout: 240_000 }, (error, stdout, stderr) => {
+        if (error) reject(new Error(stderr.trim() || error.message));
+        else resolve(stdout.trim());
+      });
+    });
+
+  const installError = (cause: unknown) =>
+    new ElectronUpdaterQuitAndInstallError({
+      channel: "stable",
+      cause,
+      isSilent: true,
+      isForceRunAfter: true,
+    });
+
+  const ignoreFeedSetting = Effect.fn("AttestedUpdater.ignoreFeedSetting")(() => Effect.void);
+
+  return ElectronUpdater.of({
+    privateChannel: true,
+    setPrivateChannelDataDirectory: (directory) => {
+      stateDir = directory;
+    },
+    setFeedURL: ignoreFeedSetting,
+    setAutoDownload: ignoreFeedSetting,
+    setAutoInstallOnAppQuit: ignoreFeedSetting,
+    setChannel: ignoreFeedSetting,
+    setAllowPrerelease: ignoreFeedSetting,
+    allowDowngrade: Effect.succeed(false),
+    setAllowDowngrade: ignoreFeedSetting,
+    setFullChangelog: ignoreFeedSetting,
+    setDisableDifferentialDownload: ignoreFeedSetting,
+    checkForUpdates: Effect.tryPromise({
+      try: async (signal) => {
+        events.emit("checking-for-update");
+        const args = stateDir ? ["check", app, stateDir] : ["check", app];
+        availableVersion = (await run(args, signal)) || undefined;
+        if (availableVersion) events.emit("update-available", { version: availableVersion });
+        else events.emit("update-not-available");
+      },
+      catch: (cause) => new ElectronUpdaterCheckForUpdatesError({ channel: "stable", cause }),
+    }),
+    downloadUpdate: Effect.tryPromise({
+      try: async (signal) => {
+        const version = availableVersion;
+        if (!version) throw new Error("No T3 Attested release is available");
+        if (prepared?.version !== version) {
+          const candidate = await run(["prepare", app, version], signal);
+          prepared = { version, app: candidate };
+        }
+        events.emit("update-downloaded", { version });
+      },
+      catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel: "stable", cause }),
+    }),
+    installPreflight: Effect.fn("AttestedUpdater.installPreflight")((directory: string) =>
+      Effect.tryPromise({
+        try: async (signal) => {
+          await run(["idle", app, directory], signal);
+        },
+        catch: installError,
+      }),
+    ),
+    quitAndInstall: Effect.fn("AttestedUpdater.quitAndInstall")(() =>
+      Effect.tryPromise({
+        try: (signal) =>
+          new Promise<void>((resolve, reject) => {
+            if (!prepared || !stateDir) {
+              reject(new Error("The T3 Attested update is not ready to install"));
+              return;
+            }
+            const child = spawn(
+              updater,
+              ["install", app, prepared.app, stateDir, prepared.version, String(process.pid)],
+              {
+                detached: true,
+                stdio: ["ignore", "pipe", "pipe"],
+              },
+            );
+            const cancel = () => {
+              child.kill();
+            };
+            signal.addEventListener("abort", cancel, { once: true });
+            let response = "";
+            let detail = "";
+            child.stderr.on("data", (chunk: Buffer) => {
+              detail += chunk.toString();
+            });
+            child.stdout.on("data", (chunk: Buffer) => {
+              response += chunk.toString();
+              if (response.trim() !== "ready") return;
+              signal.removeEventListener("abort", cancel);
+              child.stdout.destroy();
+              child.stderr.destroy();
+              child.unref();
+              Electron.app.quit();
+              resolve();
+            });
+            child.once("error", (error) => {
+              signal.removeEventListener("abort", cancel);
+              reject(error);
+            });
+            child.once("close", (code) => {
+              signal.removeEventListener("abort", cancel);
+              reject(new Error(detail.trim() || `Installer exited with code ${code}`));
+            });
+          }),
+        catch: installError,
+      }),
+    ),
+    on: Effect.fn("AttestedUpdater.on")(
+      <Args extends ReadonlyArray<unknown>>(
+        event: string,
+        listener: (...arguments_: Args) => void,
+      ) => {
+        const callback = listener as unknown as (...arguments_: unknown[]) => void;
+        return Effect.acquireRelease(
+          Effect.sync(() => {
+            events.on(event, callback);
+          }),
+          () =>
+            Effect.sync(() => {
+              events.off(event, callback);
+            }),
+        );
+      },
+    ),
+  });
+}
+
+export const layer = Layer.sync(ElectronUpdater, () => attestedMacUpdater() ?? make);

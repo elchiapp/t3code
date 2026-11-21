@@ -358,11 +358,24 @@ describe("v2 thread shell lists", () => {
         .map((thread) => `${thread.environmentId}/${thread.id}`);
     expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
 
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        { ...task, pinnedAt: v2Now },
+        { ...helper, pinnedAt: v2Now },
+      ],
+    });
+    expect(listed()).toEqual([
+      `${environmentId}/${parent.id}`,
+      `${remoteEnvironmentId}/${task.id}`,
+    ]);
+
     // The helper the task started there asks for approval: the parent here hears of it.
     registry.set(snapshotAtom(remoteEnvironmentId), {
       ...v2ShellSnapshot,
       threads: [task, { ...helper, pendingRuntimeRequest: approval }],
     });
+    expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
     expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBe(
       "approval",
     );

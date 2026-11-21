@@ -599,11 +599,12 @@ export function resolveSidebarRowThreadId(
 
 /**
  * `delegatedUnderParent` holds the tasks linked environments run for a thread
- * the sidebar lists, by thread key; they show under that thread, as subagents do.
+ * the sidebar lists, by thread key. A pin also gives a linked task its own row.
  */
 export function filterSidebarV2VisibleThreads<
   T extends Pick<SidebarThreadSummary, "archivedAt" | "environmentId" | "id" | "lineage"> & {
     projectId: string;
+    pinnedAt?: SidebarThreadSummary["pinnedAt"] | undefined;
   },
 >(
   threads: readonly T[],
@@ -617,6 +618,7 @@ export function filterSidebarV2VisibleThreads<
         { environmentId: thread.environmentId, threadId: thread.id },
         thread.lineage,
         delegatedUnderParent,
+        thread.pinnedAt != null,
       ) &&
       (scopedProjectKeys === null ||
         scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),

@@ -1,3 +1,7 @@
+import { T } from "gt-react-native";
+import { useGT as useAttestationCopy } from "gt-react-native";
+import { msg } from "gt-react-native";
+import { m as resolveAttestationCopy } from "../../i18n/messages";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Linking, Pressable, View } from "react-native";
 import type { AttestationVersionReview as Review } from "@t3tools/contracts";
@@ -22,12 +26,14 @@ function safeLink(value: string): boolean {
 }
 const allComponents: ReadonlyArray<Review["component"]> = ["vm-firmware", "inference-release"];
 function reviewName(review: Review) {
-  return review.component === "vm-firmware" ? "Private server" : review.vendor;
+  return review.component === "vm-firmware"
+    ? resolveAttestationCopy(msg("Private server"))
+    : review.vendor;
 }
 function versionChange(review: Review) {
   return review.previousVersion && review.previousVersion !== review.version
     ? `${review.previousVersion} → ${review.version}`
-    : `Version ${review.version}`;
+    : resolveAttestationCopy(msg("Version {value1}", { value1: review.version }));
 }
 export function VersionReview({
   origin,
@@ -42,6 +48,7 @@ export function VersionReview({
   needsApproval?: boolean;
   management?: boolean;
 }) {
+  const attestationCopy = useAttestationCopy();
   const [reviews, setReviews] = useState<ReadonlyArray<Review>>([]);
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
@@ -86,12 +93,12 @@ export function VersionReview({
       await load();
     } catch (cause) {
       if (mounted.current) {
-        setMessage("Couldn't check the update. Try again.");
+        setMessage(attestationCopy("Couldn't check the update. Try again."));
         setErrorDetails(cause instanceof Error ? cause.message : "Version review is unavailable.");
       }
     }
     if (mounted.current) setBusy(false);
-  }, [load]);
+  }, [attestationCopy, load]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Opening this panel or discovering a new pending update loads fresh native review metadata without another user click.
   useEffect(() => {
     if (!available) return;
@@ -113,24 +120,24 @@ export function VersionReview({
           if (!fresh) return;
           const next = fresh.find((item) => item.component === review.component);
           if (!next) {
-            setMessage("This update changed. Review the new version below.");
+            setMessage(attestationCopy("This update changed. Review the new version below."));
             return;
           }
           if (!sameReviewedVersion(review, next)) {
-            setMessage("This update changed. Review the new version below.");
+            setMessage(attestationCopy("This update changed. Review the new version below."));
             return;
           }
           selected = next;
         }
         const result = await decideAttestationVersion({ reviewId: selected.id, action });
         if (!mounted.current) return;
-        if (result === "cancelled") setMessage("Cancelled.");
-        else setMessage("Saved. Checking your connection…");
+        if (result === "cancelled") setMessage(attestationCopy("Cancelled."));
+        else setMessage(attestationCopy("Saved. Checking your connection…"));
         if (result !== "cancelled") onChanged();
         await load();
       } catch (cause) {
         if (mounted.current) {
-          setMessage("Your approval wasn't saved. Try again or open details.");
+          setMessage(attestationCopy("Your approval wasn't saved. Try again or open details."));
           setErrorDetails(cause instanceof Error ? cause.message : "Approval is unavailable.");
           await load().catch(() => {});
         }
@@ -177,19 +184,22 @@ export function VersionReview({
         ))}
       <Text className="text-xs text-foreground-muted">{review.sourceAvailability}</Text>
       <Text selectable className="text-xs">
-        Target: {review.targetOrigin}
+        <T>Target:</T> {review.targetOrigin}
       </Text>
       <Text selectable className="text-xs">
-        Previous fingerprint: {review.previousFingerprint ?? "None"}
+        <T>Previous fingerprint:</T> {review.previousFingerprint ?? attestationCopy("None")}
       </Text>
       <Text selectable className="text-xs">
-        This fingerprint: {review.fingerprint}
+        <T>This fingerprint:</T> {review.fingerprint}
       </Text>
       <Text selectable className="text-xs">
-        Connection or source identity: {review.binding}
+        <T>Connection or source identity:</T> {review.binding}
       </Text>
       <Text className="text-xs text-foreground-muted">
-        Publisher signatures identify the release. They do not guarantee that its changes are safe.
+        <T>
+          Publisher signatures identify the release. They do not guarantee that its changes are
+          safe.
+        </T>
       </Text>
       {review.approvalState === "approved" && (
         <Pressable
@@ -198,7 +208,9 @@ export function VersionReview({
           onPress={() => void decide(review, "revoke")}
           className="rounded-xl bg-card-alt px-4 py-3"
         >
-          <Text className="text-center font-semibold">Revoke approval</Text>
+          <Text className="text-center font-semibold">
+            <T>Revoke approval</T>
+          </Text>
         </Pressable>
       )}
     </View>
@@ -207,11 +219,13 @@ export function VersionReview({
     <View className="gap-3">
       <View className="flex-row items-center justify-between gap-2">
         <Text accessibilityRole="header" className="text-lg font-semibold">
-          {management ? "Saved approvals" : "Updates"}
+          {management ? attestationCopy("Saved approvals") : attestationCopy("Updates")}
         </Text>
         {(errorDetails || pending.some((review) => !review.eligible)) && (
           <Pressable accessibilityRole="button" disabled={busy} onPress={() => void inspect()}>
-            <Text className="text-sm font-semibold">{busy ? "Checking…" : "Try again"}</Text>
+            <Text className="text-sm font-semibold">
+              {busy ? attestationCopy("Checking…") : attestationCopy("Try again")}
+            </Text>
           </Pressable>
         )}
       </View>
@@ -222,26 +236,28 @@ export function VersionReview({
       )}
       {busy && reviews.length === 0 && (
         <Text accessibilityLiveRegion="polite" className="text-sm">
-          Checking update information…
+          <T>Checking update information…</T>
         </Text>
       )}
       {!management && !busy && !message && reviews.length > 0 && pending.length === 0 && (
-        <Text className="text-sm">No updates need approval.</Text>
+        <Text className="text-sm">
+          <T>No updates need approval.</T>
+        </Text>
       )}
       {pending.map((review) => (
         <View key={review.id} className="gap-3 rounded-xl border border-border p-3">
           <Text accessibilityRole="header" className="font-semibold">
-            {reviewName(review)} {review.eligible ? "update" : "needs attention"}
+            {reviewName(review)} {review.eligible ? "update" : attestationCopy("needs attention")}
           </Text>
           <Text className="text-sm font-semibold">{versionChange(review)}</Text>
           <Text className="text-sm">
             {review.eligible
-              ? "The identity checks passed. Approve this version to continue."
-              : "We couldn't verify this version. Check again or open details."}
+              ? attestationCopy("The identity checks passed. Approve this version to continue.")
+              : attestationCopy("We couldn't verify this version. Check again or open details.")}
           </Text>
           {review.approvalState !== "approved" && (
             <Button
-              label="Approve update"
+              label={attestationCopy("Approve update")}
               tone="contrast"
               disabled={busy || !review.eligible}
               onPress={() => void decide(review, "approve")}
@@ -249,7 +265,7 @@ export function VersionReview({
           )}
           {review.eligible && (
             <Text className="text-xs text-foreground-muted">
-              Your device will ask you to confirm your identity.
+              <T>Your device will ask you to confirm your identity.</T>
             </Text>
           )}
           <Pressable
@@ -257,7 +273,9 @@ export function VersionReview({
             accessibilityState={{ expanded: expanded.has(review.id) }}
             onPress={() => toggle(review.id)}
           >
-            <Text className="text-sm font-semibold">Update details</Text>
+            <Text className="text-sm font-semibold">
+              <T>Update details</T>
+            </Text>
           </Pressable>
           {expanded.has(review.id) && details(review)}
         </View>
@@ -270,7 +288,7 @@ export function VersionReview({
             onPress={() => toggle(review.id)}
           >
             <Text className="font-semibold">
-              {reviewName(review)} · {review.version} · Approved
+              {reviewName(review)} · {review.version} <T>· Approved</T>
             </Text>
           </Pressable>
           {expanded.has(review.id) && details(review)}
@@ -279,7 +297,9 @@ export function VersionReview({
       {errorDetails && (
         <View className="gap-2">
           <Pressable accessibilityRole="button" onPress={() => toggle("error")}>
-            <Text className="text-sm font-semibold">Error details</Text>
+            <Text className="text-sm font-semibold">
+              <T>Error details</T>
+            </Text>
           </Pressable>
           {expanded.has("error") && (
             <Text className="text-xs text-foreground-muted">{errorDetails}</Text>

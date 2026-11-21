@@ -1,3 +1,7 @@
+import { T } from "gt-react";
+import { useGT as useAttestationCopy } from "gt-react";
+import { msg } from "gt-react";
+import { m as resolveAttestationCopy } from "../../i18n/messages";
 import type { EnvironmentId, OrchestrationV2TitleGenerationFailure } from "@t3tools/contracts";
 import { localAttestationOrigin } from "@t3tools/client-runtime/attestation";
 import { TriangleAlertIcon } from "lucide-react";
@@ -10,8 +14,8 @@ import { AttestationVersionReview } from "./AttestationVersionReview";
 
 function titleGenerationFailureLabel(failure: OrchestrationV2TitleGenerationFailure): string {
   return failure.reason === "attestation_blocked"
-    ? "Title blocked by attestation"
-    : "Title not generated";
+    ? resolveAttestationCopy(msg("Title blocked by attestation"))
+    : resolveAttestationCopy(msg("Title not generated"));
 }
 
 /**
@@ -41,6 +45,7 @@ export function TitleGenerationFailureNotice({
       }
     | undefined;
 }) {
+  const attestationCopy = useAttestationCopy();
   const [open, setOpen] = useState(false);
   const label = regenerating ? "Generating title…" : titleGenerationFailureLabel(failure);
   const blocked = failure.reason === "attestation_blocked";
@@ -68,13 +73,15 @@ export function TitleGenerationFailureNotice({
         <div className="max-h-[min(75vh,36rem)] space-y-3 overflow-y-auto text-xs">
           <p className="font-medium" role="status">
             {failure.kind === "initial"
-              ? "The automatic title could not be generated."
-              : "The title could not be regenerated."}
+              ? attestationCopy("The automatic title could not be generated.")
+              : attestationCopy("The title could not be regenerated.")}
           </p>
           <p>{failure.message}</p>
           <p className="text-muted-foreground">
-            The conversation is not affected. The current title stays until a title is generated or
-            you rename the thread.
+            <T>
+              The conversation is not affected. The current title stays until a title is generated
+              or you rename the thread.
+            </T>
           </p>
           <Button
             size="sm"
@@ -84,15 +91,19 @@ export function TitleGenerationFailureNotice({
               onRetry();
             }}
           >
-            {regenerating ? "Generating…" : "Retry title"}
+            {regenerating ? attestationCopy("Generating…") : attestationCopy("Retry title")}
           </Button>
           {blocked ? (
             reviewOrigin ? (
               <section className="space-y-2 border-t pt-3">
-                <p className="font-medium">Review the pending attestation update</p>
+                <p className="font-medium">
+                  <T>Review the pending attestation update</T>
+                </p>
                 <p className="text-muted-foreground">
-                  Retrying succeeds only after the attestation check passes. Review the new version
-                  here; approving it needs your system authentication.
+                  <T>
+                    Retrying succeeds only after the attestation check passes. Review the new
+                    version here; approving it needs your system authentication.
+                  </T>
                 </p>
                 <AttestationVersionReview
                   origin={reviewOrigin}
@@ -103,8 +114,11 @@ export function TitleGenerationFailureNotice({
               </section>
             ) : (
               <p className="border-t pt-3 text-muted-foreground">
-                Retrying succeeds only after the attestation check passes. Review the pending update
-                in T3 Attested on {environmentLabel ?? "the machine running this thread"}.
+                <T>
+                  Retrying succeeds only after the attestation check passes. Review the pending
+                  update in T3 Attested on
+                </T>{" "}
+                {environmentLabel ?? attestationCopy("the machine running this thread")}.
               </p>
             )
           ) : null}

@@ -1,3 +1,7 @@
+import { T } from "gt-react";
+import { useGT as useAttestationCopy } from "gt-react";
+import { msg } from "gt-react";
+import { m as resolveAttestationCopy } from "../../i18n/messages";
 import { useEffect, useRef, useState } from "react";
 import type { AttestationVersionReview as Review } from "@t3tools/contracts";
 import {
@@ -28,12 +32,14 @@ function cancelIdleReviews(reviews: ReadonlyArray<Review>, deciding: ReadonlySet
 }
 const allComponents: ReadonlyArray<Review["component"]> = ["vm-firmware", "inference-release"];
 function reviewName(review: Review) {
-  return review.component === "vm-firmware" ? "Private server" : review.vendor;
+  return review.component === "vm-firmware"
+    ? resolveAttestationCopy(msg("Private server"))
+    : review.vendor;
 }
 function versionChange(review: Review) {
   return review.previousVersion && review.previousVersion !== review.version
     ? `${review.previousVersion} → ${review.version}`
-    : `Version ${review.version}`;
+    : resolveAttestationCopy(msg("Version {value1}", { value1: review.version }));
 }
 export function AttestationVersionReview({
   origin,
@@ -48,6 +54,7 @@ export function AttestationVersionReview({
   needsApproval?: boolean;
   management?: boolean;
 }) {
+  const attestationCopy = useAttestationCopy();
   const [reviews, setReviews] = useState<ReadonlyArray<Review>>([]);
   const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
@@ -94,7 +101,7 @@ export function AttestationVersionReview({
       await load();
     } catch (cause) {
       if (mounted.current) {
-        setMessage("Couldn't check the update. Try again.");
+        setMessage(attestationCopy("Couldn't check the update. Try again."));
         setErrorDetails(cause instanceof Error ? cause.message : "Version review is unavailable.");
       }
     }
@@ -121,11 +128,11 @@ export function AttestationVersionReview({
           if (!fresh) return;
           const next = fresh.find((item) => item.component === review.component);
           if (!next) {
-            setMessage("This update changed. Review the new version below.");
+            setMessage(attestationCopy("This update changed. Review the new version below."));
             return;
           }
           if (!sameReviewedVersion(review, next)) {
-            setMessage("This update changed. Review the new version below.");
+            setMessage(attestationCopy("This update changed. Review the new version below."));
             return;
           }
           selected = next;
@@ -135,13 +142,13 @@ export function AttestationVersionReview({
           () => deciding.current.delete(selected.id),
         );
         if (!mounted.current) return;
-        if (result === "cancelled") setMessage("Cancelled.");
-        else setMessage("Saved. Checking your connection…");
+        if (result === "cancelled") setMessage(attestationCopy("Cancelled."));
+        else setMessage(attestationCopy("Saved. Checking your connection…"));
         if (result !== "cancelled") onChanged();
         await load();
       } catch (cause) {
         if (mounted.current) {
-          setMessage("Your approval wasn't saved. Try again or open details.");
+          setMessage(attestationCopy("Your approval wasn't saved. Try again or open details."));
           setErrorDetails(cause instanceof Error ? cause.message : "Approval is unavailable.");
           await load().catch(() => {});
         }
@@ -177,12 +184,23 @@ export function AttestationVersionReview({
           </p>
         ))}
       <p>{review.sourceAvailability}</p>
-      <p className="break-all">Target: {review.targetOrigin}</p>
-      <p className="break-all">Previous fingerprint: {review.previousFingerprint ?? "None"}</p>
-      <p className="break-all">This fingerprint: {review.fingerprint}</p>
-      <p className="break-all">Connection or source identity: {review.binding}</p>
+      <p className="break-all">
+        <T>Target:</T> {review.targetOrigin}
+      </p>
+      <p className="break-all">
+        <T>Previous fingerprint:</T> {review.previousFingerprint ?? attestationCopy("None")}
+      </p>
+      <p className="break-all">
+        <T>This fingerprint:</T> {review.fingerprint}
+      </p>
+      <p className="break-all">
+        <T>Connection or source identity:</T> {review.binding}
+      </p>
       <p>
-        Publisher signatures identify the release. They do not guarantee that its changes are safe.
+        <T>
+          Publisher signatures identify the release. They do not guarantee that its changes are
+          safe.
+        </T>
       </p>
       {review.approvalState === "approved" && (
         <Button
@@ -191,7 +209,7 @@ export function AttestationVersionReview({
           disabled={busy}
           onClick={() => void decide(review, "revoke")}
         >
-          Revoke approval
+          <T>Revoke approval</T>
         </Button>
       )}
     </div>
@@ -199,10 +217,12 @@ export function AttestationVersionReview({
   return (
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="font-semibold">{management ? "Saved approvals" : "Updates"}</h3>
+        <h3 className="font-semibold">
+          {management ? attestationCopy("Saved approvals") : attestationCopy("Updates")}
+        </h3>
         {(errorDetails || pending.some((review) => !review.eligible)) && (
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void inspect()}>
-            {busy ? "Checking…" : "Try again"}
+            {busy ? attestationCopy("Checking…") : attestationCopy("Try again")}
           </Button>
         )}
       </div>
@@ -211,20 +231,26 @@ export function AttestationVersionReview({
           {message}
         </p>
       )}
-      {busy && reviews.length === 0 && <p role="status">Checking update information…</p>}
+      {busy && reviews.length === 0 && (
+        <p role="status">
+          <T>Checking update information…</T>
+        </p>
+      )}
       {!management && !busy && !message && reviews.length > 0 && pending.length === 0 && (
-        <p>No updates need approval.</p>
+        <p>
+          <T>No updates need approval.</T>
+        </p>
       )}
       {pending.map((review) => (
         <section key={review.id} className="space-y-2 rounded border p-3">
           <h4 className="font-semibold">
-            {reviewName(review)} {review.eligible ? "update" : "needs attention"}
+            {reviewName(review)} {review.eligible ? "update" : attestationCopy("needs attention")}
           </h4>
           <p className="font-medium">{versionChange(review)}</p>
           <p>
             {review.eligible
-              ? "The identity checks passed. Approve this version to continue."
-              : "We couldn't verify this version. Check again or open details."}
+              ? attestationCopy("The identity checks passed. Approve this version to continue.")
+              : attestationCopy("We couldn't verify this version. Check again or open details.")}
           </p>
           {review.approvalState !== "approved" && (
             <Button
@@ -232,16 +258,18 @@ export function AttestationVersionReview({
               disabled={busy || !review.eligible}
               onClick={() => void decide(review, "approve")}
             >
-              Approve update
+              <T>Approve update</T>
             </Button>
           )}
           {review.eligible && (
             <p className="text-muted-foreground">
-              Your device will ask you to confirm your identity.
+              <T>Your device will ask you to confirm your identity.</T>
             </p>
           )}
           <details>
-            <summary className="cursor-pointer">Update details</summary>
+            <summary className="cursor-pointer">
+              <T>Update details</T>
+            </summary>
             {details(review)}
           </details>
         </section>
@@ -251,7 +279,7 @@ export function AttestationVersionReview({
           {approved.map((review) => (
             <details key={review.id} className="rounded border p-3">
               <summary className="cursor-pointer font-medium">
-                {reviewName(review)} · {review.version} · Approved
+                {reviewName(review)} · {review.version} <T>· Approved</T>
               </summary>
               {details(review)}
             </details>
@@ -260,13 +288,17 @@ export function AttestationVersionReview({
       )}
       {errorDetails && (
         <details>
-          <summary className="cursor-pointer">Error details</summary>
+          <summary className="cursor-pointer">
+            <T>Error details</T>
+          </summary>
           <p className="mt-2 break-words">{errorDetails}</p>
         </details>
       )}
       {canConfigureAttestationAuthentication() && (
         <details>
-          <summary className="cursor-pointer">Device approval setup</summary>
+          <summary className="cursor-pointer">
+            <T>Device approval setup</T>
+          </summary>
           <Button
             size="sm"
             variant="outline"
@@ -277,10 +309,15 @@ export function AttestationVersionReview({
                 .then(
                   (ready) => {
                     if (mounted.current)
-                      setMessage(ready ? "Device approval is ready." : "Setup cancelled.");
+                      setMessage(
+                        ready
+                          ? attestationCopy("Device approval is ready.")
+                          : attestationCopy("Setup cancelled."),
+                      );
                   },
                   () => {
-                    if (mounted.current) setMessage("Couldn't set up device approval.");
+                    if (mounted.current)
+                      setMessage(attestationCopy("Couldn't set up device approval."));
                   },
                 )
                 .finally(() => {
@@ -288,7 +325,7 @@ export function AttestationVersionReview({
                 });
             }}
           >
-            Enable approval on this device
+            <T>Enable approval on this device</T>
           </Button>
         </details>
       )}

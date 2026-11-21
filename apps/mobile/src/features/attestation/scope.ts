@@ -1,6 +1,7 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { clientAttestation, normalizeAttestationOrigin } from "@t3tools/client-runtime/attestation";
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentSession } from "../../state/session";
 
@@ -13,8 +14,7 @@ export function mobileAttestationThread(
     return (
       queued.find((message) => `pending-task:${message.messageId}` === draftKey)?.threadId ?? null
     );
-  const separator = draftKey.lastIndexOf(":");
-  return separator > 0 ? draftKey.slice(separator + 1) : null;
+  return parseScopedThreadKey(draftKey)?.threadId ?? null;
 }
 
 /** A draft becoming a thread is the same conversation, not consent for an unrelated thread. */

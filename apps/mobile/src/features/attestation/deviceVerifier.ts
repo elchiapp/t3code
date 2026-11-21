@@ -1,3 +1,5 @@
+import { msg } from "gt-react-native";
+import { m as resolveAttestationCopy } from "../../i18n/messages";
 import type { AttestationRequest, AttestationStatus } from "@t3tools/contracts";
 
 export interface MobileProofPolicy {
@@ -167,21 +169,30 @@ export function createMobileDeviceVerifier(
             : {
                 state: "failed",
                 detail:
-                  platform.status === "rejected" ? detail(platform.reason) : "VM evidence expired.",
+                  platform.status === "rejected"
+                    ? detail(platform.reason)
+                    : resolveAttestationCopy(msg("VM evidence expired.")),
               },
           tls_key_commitment: {
             state: freshPlatform ? "verified" : "unavailable",
-            detail: "The VM hardware proof must commit to the key pinned by this app.",
+            detail: resolveAttestationCopy(
+              msg("The VM hardware proof must commit to the key pinned by this app."),
+            ),
           },
           environment_connection: environmentCovered
             ? {
                 state: freshPlatform ? "verified" : "unavailable",
-                detail: "Native HTTPS and WebSocket connections enforce the approved VM key.",
+                detail: resolveAttestationCopy(
+                  msg("Native HTTPS and WebSocket connections enforce the approved VM key."),
+                ),
               }
             : {
                 state: "not_configured",
-                detail:
-                  "This environment has no hardware attestation. The VM proof covers only the configured inference proxy.",
+                detail: resolveAttestationCopy(
+                  msg(
+                    "This environment has no hardware attestation. The VM proof covers only the configured inference proxy.",
+                  ),
+                ),
               },
           inference,
           ...Object.fromEntries(
@@ -192,15 +203,17 @@ export function createMobileDeviceVerifier(
           ),
           proxy_workload: {
             state: "not_configured",
-            detail: "The VM software is not independently measured.",
+            detail: resolveAttestationCopy(msg("The VM software is not independently measured.")),
           },
           key_custody: {
             state: "not_configured",
-            detail: "Exclusive private-key custody is not proved.",
+            detail: resolveAttestationCopy(msg("Exclusive private-key custody is not proved.")),
           },
           inference_route: {
             state: "not_configured",
-            detail: "Actual inference routing is not independently proved.",
+            detail: resolveAttestationCopy(
+              msg("Actual inference routing is not independently proved."),
+            ),
           },
         };
         if (!approvedPlatform || inference.state !== "verified")
@@ -220,8 +233,16 @@ export function createMobileDeviceVerifier(
           origin,
           phase: "verified",
           message: environmentCovered
-            ? "Required platform and inference checks passed. Full VM verification is incomplete."
-            : "Inference proxy and endpoint checks passed. This environment is not attested.",
+            ? resolveAttestationCopy(
+                msg(
+                  "Required platform and inference checks passed. Full VM verification is incomplete.",
+                ),
+              )
+            : resolveAttestationCopy(
+                msg(
+                  "Inference proxy and endpoint checks passed. This environment is not attested.",
+                ),
+              ),
           verifiedAt: now(),
           expiresAt: platform.value.expiresAt,
           targets: {

@@ -1,3 +1,5 @@
+import { T } from "gt-react-native";
+import { useGT as useAttestationCopy } from "gt-react-native";
 import { useCallback, useState } from "react";
 import { useFocusEffect } from "@react-navigation/native";
 import { Pressable, ScrollView, View } from "react-native";
@@ -28,6 +30,7 @@ export function AttestationIndicator({
   environmentLabel?: string | undefined;
   provider?: AttestationProvider | undefined;
 }) {
+  const attestationCopy = useAttestationCopy();
   const [showDetails, setShowDetails] = useState(false);
   const [proofsExpanded, setProofsExpanded] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
@@ -70,7 +73,7 @@ export function AttestationIndicator({
       </Pressable>
       {showDetails && (
         <Sheet
-          title="Verification"
+          title={attestationCopy("Verification")}
           onClose={() => {
             setShowDetails(false);
             setVersionsOpen(false);
@@ -97,14 +100,18 @@ export function AttestationIndicator({
             {overrideAccepted && (
               <View className="gap-2">
                 <Text className="text-sm text-foreground-muted">
-                  Unverified sending is allowed for this conversation until you close the app.
+                  <T>
+                    Unverified sending is allowed for this conversation until you close the app.
+                  </T>
                 </Text>
                 <Pressable
                   accessibilityRole="button"
                   onPress={revokeOverride}
                   className="rounded-xl bg-card-alt px-4 py-3"
                 >
-                  <Text className="text-center font-semibold">Require verification</Text>
+                  <Text className="text-center font-semibold">
+                    <T>Require verification</T>
+                  </Text>
                 </Pressable>
               </View>
             )}
@@ -113,7 +120,9 @@ export function AttestationIndicator({
                 <View key={section.title} className="flex-row items-start gap-3">
                   <View className="flex-1">
                     <Text className="text-xs text-foreground-muted">
-                      {section.title === "Agent environment" ? "Agents run on" : "AI service"}
+                      {section.title === "Agent environment"
+                        ? attestationCopy("Agents run on")
+                        : attestationCopy("AI service")}
                     </Text>
                     <Text className="text-sm">{section.name}</Text>
                   </View>
@@ -139,7 +148,9 @@ export function AttestationIndicator({
               disabled={report.pending}
               className="rounded-xl bg-card-alt px-4 py-3"
             >
-              <Text className="text-center font-semibold">Check again</Text>
+              <Text className="text-center font-semibold">
+                <T>Check again</T>
+              </Text>
             </Pressable>
             {!report.needsApproval && report.reviewComponents.length > 0 && (
               <View className="gap-3">
@@ -148,7 +159,9 @@ export function AttestationIndicator({
                   accessibilityState={{ expanded: versionsOpen }}
                   onPress={() => setVersionsOpen((value) => !value)}
                 >
-                  <Text className="text-sm font-semibold">Approved versions</Text>
+                  <Text className="text-sm font-semibold">
+                    <T>Approved versions</T>
+                  </Text>
                 </Pressable>
                 {versionsOpen && (
                   <VersionReview
@@ -166,7 +179,9 @@ export function AttestationIndicator({
               accessibilityState={{ expanded: proofsExpanded }}
               onPress={() => setProofsExpanded((value) => !value)}
             >
-              <Text className="text-sm font-semibold">Technical details</Text>
+              <Text className="text-sm font-semibold">
+                <T>Technical details</T>
+              </Text>
             </Pressable>
             {proofsExpanded && (
               <View className="gap-4">
@@ -217,7 +232,9 @@ export function AttestationIndicator({
                             })
                           }
                         >
-                          <Text className="text-xs text-foreground-muted">About this check</Text>
+                          <Text className="text-xs text-foreground-muted">
+                            <T>About this check</T>
+                          </Text>
                         </Pressable>
                         {expandedChecks.has(section.title + row.title) && (
                           <View className="gap-1">
@@ -232,8 +249,10 @@ export function AttestationIndicator({
                   </View>
                 ))}
                 <Text className="text-sm text-foreground-muted">
-                  Checks run on this device. The VM and its software are trusted. Yellow assumptions
-                  are outside the current proof scope; they are not failed checks.
+                  <T>
+                    Checks run on this device. The VM and its software are trusted. Yellow
+                    assumptions are outside the current proof scope; they are not failed checks.
+                  </T>
                 </Text>
               </View>
             )}

@@ -1,3 +1,5 @@
+import { msg } from "gt-react-native";
+import { m } from "../../i18n/messages";
 import "./confirmation";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
@@ -232,7 +234,10 @@ export function VerifierHost() {
                         : (policy.inferenceOrigin ?? "Not configured"),
                     binding: "",
                     vendor: index === 0 ? "Google" : "Tinfoil",
-                    title: index === 0 ? "VM boot firmware (UEFI)" : "Inference release",
+                    title:
+                      index === 0
+                        ? m(msg("VM boot firmware (UEFI)"))
+                        : m(msg("Inference release")),
                     version: "Unavailable",
                     fingerprint: "",
                     previousVersion: null,

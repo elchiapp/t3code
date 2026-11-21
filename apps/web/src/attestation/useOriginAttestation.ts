@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+import { m as resolveAttestationCopy } from "../i18n/messages";
 import { useSyncExternalStore } from "react";
 import {
   clientAttestation,
@@ -10,7 +12,12 @@ import { readLocalApi } from "../localApi";
 clientAttestation.setOverrideConfirmation(
   async ({ origin, status }) =>
     (await readLocalApi()?.dialogs.confirm(
-      `${status.message}\n\nEnvironment: ${origin}\n\nSend anyway? Your approval applies only to this conversation until you close the app.`,
+      resolveAttestationCopy(
+        msg(
+          "{value1}\n\nEnvironment: {value2}\n\nSend anyway? Your approval applies only to this conversation until you close the app.",
+          { value1: status.message, value2: origin },
+        ),
+      ),
     )) ?? false,
 );
 const noEnvironment = unavailableAttestation("", "Connect an environment to verify it.");

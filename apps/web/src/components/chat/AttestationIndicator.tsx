@@ -1,3 +1,5 @@
+import { T } from "gt-react";
+import { useGT as useAttestationCopy } from "gt-react";
 import type { AttestationStatus } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 import {
@@ -27,6 +29,7 @@ export function AttestationIndicator({
   environmentLabel?: string | undefined;
   provider?: AttestationProvider | undefined;
 }) {
+  const attestationCopy = useAttestationCopy();
   const [open, setOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A blocked send requests the native review popover through the shared authorization gate.
@@ -103,9 +106,13 @@ export function AttestationIndicator({
             )}
             {overrideAccepted && (
               <div className="space-y-2">
-                <p>Unverified sending is allowed for this conversation until you close the app.</p>
+                <p>
+                  <T>
+                    Unverified sending is allowed for this conversation until you close the app.
+                  </T>
+                </p>
                 <Button size="sm" variant="outline" onClick={onRevokeOverride}>
-                  Require verification
+                  <T>Require verification</T>
                 </Button>
               </div>
             )}
@@ -114,7 +121,9 @@ export function AttestationIndicator({
                 <div key={section.title} className="flex items-start justify-between gap-3">
                   <dt>
                     <span className="block text-muted-foreground">
-                      {section.title === "Agent environment" ? "Agents run on" : "AI service"}
+                      {section.title === "Agent environment"
+                        ? attestationCopy("Agents run on")
+                        : attestationCopy("AI service")}
                     </span>
                     {section.name}
                   </dt>
@@ -138,14 +147,16 @@ export function AttestationIndicator({
               ))}
             </dl>
             <Button size="sm" variant="outline" onClick={onRetry} disabled={report.pending}>
-              Check again
+              <T>Check again</T>
             </Button>
             {!report.needsApproval && report.reviewComponents.length > 0 && (
               <details
                 open={versionsOpen}
                 onToggle={(event) => setVersionsOpen(event.currentTarget.open)}
               >
-                <summary className="cursor-pointer">Approved versions</summary>
+                <summary className="cursor-pointer">
+                  <T>Approved versions</T>
+                </summary>
                 {versionsOpen && (
                   <AttestationVersionReview
                     key={status.targets?.vmOrigin ?? status.origin}
@@ -158,7 +169,9 @@ export function AttestationIndicator({
               </details>
             )}
             <details>
-              <summary className="cursor-pointer font-medium">Technical details</summary>
+              <summary className="cursor-pointer font-medium">
+                <T>Technical details</T>
+              </summary>
               <div className="mt-3 space-y-4">
                 {report.sections.map((section) => (
                   <section key={section.title} className="space-y-2 border-b pb-3 last:border-0">
@@ -195,7 +208,7 @@ export function AttestationIndicator({
                           <dd className="col-span-2">
                             <details>
                               <summary className="cursor-pointer text-muted-foreground">
-                                About this check
+                                <T>About this check</T>
                               </summary>
                               <p className="mt-1 text-muted-foreground">{row.explanation}</p>
                               {row.detail && <p className="mt-1 break-words">{row.detail}</p>}
@@ -207,8 +220,10 @@ export function AttestationIndicator({
                   </section>
                 ))}
                 <p>
-                  Checks run on this device. The VM and its software are trusted. Yellow assumptions
-                  are outside the current proof scope; they are not failed checks.
+                  <T>
+                    Checks run on this device. The VM and its software are trusted. Yellow
+                    assumptions are outside the current proof scope; they are not failed checks.
+                  </T>
                 </p>
               </div>
             </details>

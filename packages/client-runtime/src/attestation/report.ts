@@ -1,3 +1,5 @@
+import { msg } from "gt-i18n";
+import { mFallback } from "gt-i18n";
 import { attestationScope, failedAttestation, missingAttestation } from "./scope.ts";
 import type { AttestationStatus } from "@t3tools/contracts";
 
@@ -17,23 +19,23 @@ interface Row {
 function result(state?: string): string {
   switch (state) {
     case "verified":
-      return "Verified";
+      return mFallback(msg("Verified"));
     case "failed":
-      return "Failed";
+      return mFallback(msg("Failed"));
     case "not_offered":
-      return "Not offered";
+      return mFallback(msg("Not offered"));
     case "not_configured":
-      return "Not configured";
+      return mFallback(msg("Not configured"));
     case "expired":
-      return "Expired";
+      return mFallback(msg("Expired"));
     case "unavailable":
-      return "Not verified";
+      return mFallback(msg("Not verified"));
     case "checking":
-      return "Checking";
+      return mFallback(msg("Checking"));
     case "approval_required":
-      return "Approval required";
+      return mFallback(msg("Approval required"));
     default:
-      return "Not verified";
+      return mFallback(msg("Not verified"));
   }
 }
 
@@ -50,18 +52,25 @@ function verificationIssue(
   const detail = rawDetail && !/[.!?]$/.test(rawDetail) ? rawDetail + "." : rawDetail;
   if (/HTTP 429|rate.limit|too many requests/i.test(detail ?? ""))
     return {
-      title: key === "inference" ? `${provider} verification is busy` : "VM proof service is busy",
-      summary: "Wait a few seconds, then check again. Your version approvals have not changed.",
+      title:
+        key === "inference"
+          ? mFallback(msg("{value1} verification is busy", { value1: provider }))
+          : mFallback(msg("VM proof service is busy")),
+      summary: mFallback(
+        msg("Wait a few seconds, then check again. Your version approvals have not changed."),
+      ),
     };
   if (key === "verification_service")
     return {
-      title: "Local verifier is unavailable",
-      summary: detail ? `${detail} Restart T3 or check again.` : "Restart T3, then check again.",
+      title: mFallback(msg("Local verifier is unavailable")),
+      summary: detail
+        ? mFallback(msg("{value1} Restart T3 or check again.", { value1: detail }))
+        : mFallback(msg("Restart T3, then check again.")),
     };
   if (check?.state === "expired" || status.phase === "expired")
     return {
-      title: "Verification expired",
-      summary: "The last check is too old. Check again to get fresh evidence.",
+      title: mFallback(msg("Verification expired")),
+      summary: mFallback(msg("The last check is too old. Check again to get fresh evidence.")),
     };
   const name =
     key === "inference"
@@ -72,10 +81,10 @@ function verificationIssue(
           ? "VM connection"
           : "Connection";
   return {
-    title: `${name} verification failed`,
+    title: mFallback(msg("{value1} verification failed", { value1: name })),
     summary: detail
-      ? `${detail} Check again.`
-      : "The check did not complete. Check again; technical details are below.",
+      ? mFallback(msg("{value1} Check again.", { value1: detail }))
+      : mFallback(msg("The check did not complete. Check again; technical details are below.")),
   };
 }
 
@@ -204,7 +213,7 @@ export function attestationReport(
   const inferenceRows: Row[] = directService
     ? [
         {
-          title: "TEE attestation",
+          title: mFallback(msg("TEE attestation")),
           result: "Not offered",
           tone: "gray",
           explanation:
@@ -214,7 +223,7 @@ export function attestationReport(
     : !covered
       ? [
           {
-            title: "TEE attestation",
+            title: mFallback(msg("TEE attestation")),
             result: "Not configured",
             tone: "gray",
             explanation:
@@ -339,13 +348,17 @@ export function attestationReport(
     summary,
     needsApproval,
     reviewComponents,
-    actionLabel: needsApproval ? "Review update" : tone === "red" ? "Review issue" : undefined,
+    actionLabel: needsApproval
+      ? mFallback(msg("Review update"))
+      : tone === "red"
+        ? mFallback(msg("Review issue"))
+        : undefined,
     allVerified,
     tone,
     pending,
     sections: [
       {
-        title: "Agent environment",
+        title: mFallback(msg("Agent environment")),
         name: environmentLabel ?? status.origin,
         origin: status.origin,
         summary: platformSummary,
@@ -365,10 +378,10 @@ export function attestationReport(
         rows: platformRows,
       },
       {
-        title: "Inference endpoint",
+        title: mFallback(msg("Inference endpoint")),
         name: directService ?? providerName,
         origin: covered ? targets?.inferenceOrigin : undefined,
-        summary: covered ? "Confidential compute" : inferenceResult,
+        summary: covered ? mFallback(msg("Confidential compute")) : inferenceResult,
         result: directService ? "No TEE" : !covered ? "Not configured" : inferenceResult,
         tone:
           directService ||

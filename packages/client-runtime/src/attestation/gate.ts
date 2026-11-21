@@ -1,3 +1,5 @@
+import { msg } from "gt-i18n";
+import { mFallback } from "gt-i18n";
 import {
   attestationScope,
   failedAttestation,
@@ -71,7 +73,7 @@ export function normalizeAttestationOrigin(value: string): string {
 
 export function unavailableAttestation(
   origin: string,
-  message = "Device verification is unavailable.",
+  message = mFallback(msg("Device verification is unavailable.")),
 ): AttestationStatus {
   return { origin, phase: "unavailable", message, verifiedAt: null, expiresAt: null, checks: {} };
 }
@@ -222,10 +224,20 @@ export class ClientAttestationGate {
               ? "failed"
               : "not_configured",
       detail: configured
-        ? "Attestation is configured for this provider, but its verification is unavailable."
+        ? mFallback(
+            msg(
+              "Attestation is configured for this provider, but its verification is unavailable.",
+            ),
+          )
         : directCloud
-          ? "This connection does not offer TEE attestation. This is not a verification failure."
-          : "Independent inference verification is not configured for this provider.",
+          ? mFallback(
+              msg(
+                "This connection does not offer TEE attestation. This is not a verification failure.",
+              ),
+            )
+          : mFallback(
+              msg("Independent inference verification is not configured for this provider."),
+            ),
     };
     const uncovered = status.phase === "verified" && inference.state !== "verified";
     const unusedProxy = localOrigin(status.origin) && absent(inference.state);
@@ -234,7 +246,8 @@ export class ClientAttestationGate {
       phase: uncovered || unusedProxy ? "unavailable" : status.phase,
       message:
         uncovered || unusedProxy
-          ? (inference.detail ?? "Inference verification did not pass for the selected provider.")
+          ? (inference.detail ??
+            mFallback(msg("Inference verification did not pass for the selected provider.")))
           : status.message,
       checks: { ...status.checks, inference },
     };
@@ -253,7 +266,7 @@ export class ClientAttestationGate {
       entry.status = {
         ...entry.status,
         phase: "expired",
-        message: "Verification expired. Checking again before sending.",
+        message: mFallback(msg("Verification expired. Checking again before sending.")),
       };
     }
     return this.providerStatus(entry.status, instanceId);
@@ -312,8 +325,11 @@ export class ClientAttestationGate {
     return {
       status: {
         ...status,
-        message:
-          "A changed TEE build needs approval. Open Review versions and confirm with system authentication.",
+        message: mFallback(
+          msg(
+            "A changed TEE build needs approval. Open Review versions and confirm with system authentication.",
+          ),
+        ),
       },
       allowed: false,
       requiresOverride: false,
@@ -361,7 +377,11 @@ export class ClientAttestationGate {
     const generation = this.generation;
     const monotonicStarted = this.monotonic();
     if (force || entry.status.phase === "checking") {
-      entry.status = { ...entry.status, phase: "checking", message: "Verifying connection…" };
+      entry.status = {
+        ...entry.status,
+        phase: "checking",
+        message: mFallback(msg("Verifying connection…")),
+      };
     }
     entry.pending = (async () => {
       await Promise.resolve();
@@ -395,7 +415,7 @@ export class ClientAttestationGate {
         entry.status = {
           origin,
           phase: "failed",
-          message: error instanceof Error ? error.message : "Verification failed.",
+          message: error instanceof Error ? error.message : mFallback(msg("Verification failed.")),
           verifiedAt: null,
           expiresAt: null,
           // Keep only the verifier's policy classification that this environment is outside

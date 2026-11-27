@@ -5,10 +5,10 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The app's signed macOS installer must outlive Electron.
-import { execFile, spawn } from "node:child_process";
-import { EventEmitter } from "node:events";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeEvents from "node:events";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - The installer is in the signed app bundle.
-import { existsSync } from "node:fs";
+import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Resolve the bundle path before the desktop services start.
 import * as NodePath from "node:path";
 import * as Electron from "electron";
@@ -218,27 +218,33 @@ export const make = ElectronUpdater.of({
 });
 
 function attestedMacUpdater(): ElectronUpdater["Service"] | undefined {
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- Detects packaged arm64 macOS Electron bundle during ElectronUpdater layer initialization.
   if (process.platform !== "darwin" || process.arch !== "arm64" || !Electron.app.isPackaged) return;
   const app = NodePath.resolve(process.execPath, "../../..");
   const updater = NodePath.join(app, "Contents", "Helpers", "T3 Attested Updates");
   if (
     !/^\d+\.\d+\.\d+-turing\.\d+$/.test(Electron.app.getVersion()) ||
-    !existsSync(updater) ||
-    existsSync(NodePath.join(process.resourcesPath, "t3-attested-launch.json"))
+    !NodeFS.existsSync(updater) ||
+    NodeFS.existsSync(NodePath.join(process.resourcesPath, "t3-attested-launch.json"))
   )
     return;
 
-  const events = new EventEmitter();
+  const events = new NodeEvents.EventEmitter();
   let availableVersion: string | undefined;
   let prepared: { readonly version: string; readonly app: string } | undefined;
   let stateDir: string | undefined;
 
   const run = (arguments_: ReadonlyArray<string>, signal: AbortSignal) =>
     new Promise<string>((resolve, reject) => {
-      execFile(updater, arguments_, { signal, timeout: 240_000 }, (error, stdout, stderr) => {
-        if (error) reject(new Error(stderr.trim() || error.message));
-        else resolve(stdout.trim());
-      });
+      NodeChildProcess.execFile(
+        updater,
+        arguments_,
+        { signal, timeout: 240_000 },
+        (error, stdout, stderr) => {
+          if (error) reject(new Error(stderr.trim() || error.message));
+          else resolve(stdout.trim());
+        },
+      );
     });
 
   const installError = (cause: unknown) =>
@@ -303,7 +309,7 @@ function attestedMacUpdater(): ElectronUpdater["Service"] | undefined {
               reject(new Error("The T3 Attested update is not ready to install"));
               return;
             }
-            const child = spawn(
+            const child = NodeChildProcess.spawn(
               updater,
               ["install", app, prepared.app, stateDir, prepared.version, String(process.pid)],
               {

@@ -4,6 +4,7 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
+import { fulcioCodeSigningBackport } from "../fulcio-code-signing.mjs";
 
 const root = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "../../..");
 const [configPath, sdkPath] = process.argv.slice(2);
@@ -102,6 +103,7 @@ const build = await rolldown({
   input: NodePath.join(root, "integrations/confidential-vm/mobile/worker.mjs"),
   platform: "browser",
   plugins: [
+    fulcioCodeSigningBackport(sdkRequire),
     {
       name: "owned-mobile-verifier",
       resolveId(id) {

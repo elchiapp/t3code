@@ -5,6 +5,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import * as NodeURL from "node:url";
 import * as NodeModule from "node:module";
+import { fulcioCodeSigningBackport } from "../fulcio-code-signing.mjs";
 const run = NodeUtil.promisify(NodeChildProcess.execFile);
 const own = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const repo = NodePath.resolve(own, "../../..");
@@ -54,6 +55,7 @@ export async function buildVerificationRuntime({
   const bundle = await rolldown({
     input: entry,
     platform: "node",
+    plugins: [fulcioCodeSigningBackport(sdkRequire)],
     onwarn(w) {
       if (w.code === "UNRESOLVED_IMPORT") throw Error(w.message);
     },

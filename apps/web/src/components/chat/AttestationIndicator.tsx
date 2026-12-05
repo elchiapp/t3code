@@ -122,8 +122,8 @@ export function AttestationIndicator({
                   <dt>
                     <span className="block text-muted-foreground">
                       {section.title === "Agent environment"
-                        ? attestationCopy("Agents run on")
-                        : attestationCopy("AI service")}
+                        ? attestationCopy`Agents run on`
+                        : attestationCopy`AI service`}
                     </span>
                     {section.name}
                   </dt>

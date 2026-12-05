@@ -73,7 +73,7 @@ export function AttestationIndicator({
       </Pressable>
       {showDetails && (
         <Sheet
-          title={attestationCopy("Verification")}
+          title={attestationCopy`Verification`}
           onClose={() => {
             setShowDetails(false);
             setVersionsOpen(false);
@@ -121,8 +121,8 @@ export function AttestationIndicator({
                   <View className="flex-1">
                     <Text className="text-xs text-foreground-muted">
                       {section.title === "Agent environment"
-                        ? attestationCopy("Agents run on")
-                        : attestationCopy("AI service")}
+                        ? attestationCopy`Agents run on`
+                        : attestationCopy`AI service`}
                     </Text>
                     <Text className="text-sm">{section.name}</Text>
                   </View>

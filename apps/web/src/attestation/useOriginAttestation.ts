@@ -13,10 +13,7 @@ clientAttestation.setOverrideConfirmation(
   async ({ origin, status }) =>
     (await readLocalApi()?.dialogs.confirm(
       resolveAttestationCopy(
-        msg(
-          "{value1}\n\nEnvironment: {value2}\n\nSend anyway? Your approval applies only to this conversation until you close the app.",
-          { value1: status.message, value2: origin },
-        ),
+        msg`${status.message}\n\nEnvironment: ${origin}\n\nSend anyway? Your approval applies only to this conversation until you close the app.`,
       ),
     )) ?? false,
 );

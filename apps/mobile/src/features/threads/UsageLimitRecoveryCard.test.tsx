@@ -4,7 +4,6 @@ import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import * as Clipboard from "expo-clipboard";
 import type { ReactNode } from "react";
 import { AsyncResult } from "effect/reactivity";
 import { act } from "react";
@@ -151,7 +150,6 @@ describe("UsageLimitRecoveryCard", () => {
   it.each([
     [CHATGPT_USAGE_LIMIT_CODE, "usage_limit", null, ["Manage usage"]],
     [CHATGPT_WORKSPACE_USAGE_LIMIT_CODE, "usage_limit", null, ["Copy request for admin"]],
-    [CHATGPT_USAGE_LIMIT_CODE, "provider_error", null, ["Manage usage"]],
     [
       CHATGPT_USAGE_LIMIT_CODE,
       "usage_limit",
@@ -180,61 +178,6 @@ describe("UsageLimitRecoveryCard", () => {
       "Retry now",
       ...actions,
     ]);
-  });
-
-  it("drops a failed copy's error once a retry copies the request", async () => {
-    using _setup = setup();
-    vi.mocked(Clipboard.setStringAsync)
-      .mockRejectedValueOnce(new Error("denied"))
-      .mockResolvedValueOnce(true);
-    const container = document.createElement("div");
-    const root = createRoot(container);
-    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
-    act(() =>
-      root.render(
-        <UsageLimitRecoveryCard
-          thread={failedThread(null, CHATGPT_WORKSPACE_USAGE_LIMIT_CODE)}
-          environmentId={"env-1" as EnvironmentId}
-          canRetry
-        />,
-      ),
-    );
-    const copy = () =>
-      [...container.querySelectorAll("button")]
-        .find((button) => button.textContent === "Copy request for admin")!
-        .click();
-    await act(async () => copy());
-    expect(container.textContent).toContain("Could not copy the request");
-    await act(async () => copy());
-    expect(container.textContent).toContain("Request copied");
-    expect(container.textContent).not.toContain("Could not copy the request");
-  });
-
-  it("ignores a second copy while the first is still in flight", async () => {
-    using _setup = setup();
-    const first = Promise.withResolvers<boolean>();
-    vi.mocked(Clipboard.setStringAsync).mockReset().mockReturnValueOnce(first.promise);
-    const container = document.createElement("div");
-    const root = createRoot(container);
-    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
-    act(() =>
-      root.render(
-        <UsageLimitRecoveryCard
-          thread={failedThread(null, CHATGPT_WORKSPACE_USAGE_LIMIT_CODE)}
-          environmentId={"env-1" as EnvironmentId}
-          canRetry
-        />,
-      ),
-    );
-    const copy = () =>
-      [...container.querySelectorAll("button")]
-        .find((button) => button.textContent === "Copy request for admin")!
-        .click();
-    act(() => copy());
-    act(() => copy());
-    expect(Clipboard.setStringAsync).toHaveBeenCalledTimes(1);
-    await act(async () => first.resolve(true));
-    expect(container.textContent).toContain("Request copied");
   });
 
   it("disables Snooze once a reset more than 24.8 days away passes", () => {

@@ -73,8 +73,8 @@ export function TitleGenerationFailureNotice({
         <div className="max-h-[min(75vh,36rem)] space-y-3 overflow-y-auto text-xs">
           <p className="font-medium" role="status">
             {failure.kind === "initial"
-              ? attestationCopy("The automatic title could not be generated.")
-              : attestationCopy("The title could not be regenerated.")}
+              ? attestationCopy`The automatic title could not be generated.`
+              : attestationCopy`The title could not be regenerated.`}
           </p>
           <p>{failure.message}</p>
           <p className="text-muted-foreground">
@@ -91,7 +91,7 @@ export function TitleGenerationFailureNotice({
               onRetry();
             }}
           >
-            {regenerating ? attestationCopy("Generating…") : attestationCopy("Retry title")}
+            {regenerating ? attestationCopy`Generating…` : attestationCopy`Retry title`}
           </Button>
           {blocked ? (
             reviewOrigin ? (
@@ -118,7 +118,7 @@ export function TitleGenerationFailureNotice({
                   Retrying succeeds only after the attestation check passes. Review the pending
                   update in T3 Attested on
                 </T>{" "}
-                {environmentLabel ?? attestationCopy("the machine running this thread")}.
+                {environmentLabel ?? attestationCopy`the machine running this thread`}.
               </p>
             )
           ) : null}

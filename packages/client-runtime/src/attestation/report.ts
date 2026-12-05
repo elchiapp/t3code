@@ -54,7 +54,7 @@ function verificationIssue(
     return {
       title:
         key === "inference"
-          ? mFallback(msg("{value1} verification is busy", { value1: provider }))
+          ? mFallback(msg`${provider} verification is busy`)
           : mFallback(msg("VM proof service is busy")),
       summary: mFallback(
         msg("Wait a few seconds, then check again. Your version approvals have not changed."),
@@ -64,7 +64,7 @@ function verificationIssue(
     return {
       title: mFallback(msg("Local verifier is unavailable")),
       summary: detail
-        ? mFallback(msg("{value1} Restart T3 or check again.", { value1: detail }))
+        ? mFallback(msg`${detail} Restart T3 or check again.`)
         : mFallback(msg("Restart T3, then check again.")),
     };
   if (check?.state === "expired" || status.phase === "expired")
@@ -81,9 +81,9 @@ function verificationIssue(
           ? "VM connection"
           : "Connection";
   return {
-    title: mFallback(msg("{value1} verification failed", { value1: name })),
+    title: mFallback(msg`${name} verification failed`),
     summary: detail
-      ? mFallback(msg("{value1} Check again.", { value1: detail }))
+      ? mFallback(msg`${detail} Check again.`)
       : mFallback(msg("The check did not complete. Check again; technical details are below.")),
   };
 }

@@ -39,7 +39,7 @@ function reviewName(review: Review) {
 function versionChange(review: Review) {
   return review.previousVersion && review.previousVersion !== review.version
     ? `${review.previousVersion} → ${review.version}`
-    : resolveAttestationCopy(msg("Version {value1}", { value1: review.version }));
+    : resolveAttestationCopy(msg`Version ${review.version}`);
 }
 export function AttestationVersionReview({
   origin,
@@ -101,7 +101,7 @@ export function AttestationVersionReview({
       await load();
     } catch (cause) {
       if (mounted.current) {
-        setMessage(attestationCopy("Couldn't check the update. Try again."));
+        setMessage(attestationCopy`Couldn't check the update. Try again.`);
         setErrorDetails(cause instanceof Error ? cause.message : "Version review is unavailable.");
       }
     }
@@ -128,11 +128,11 @@ export function AttestationVersionReview({
           if (!fresh) return;
           const next = fresh.find((item) => item.component === review.component);
           if (!next) {
-            setMessage(attestationCopy("This update changed. Review the new version below."));
+            setMessage(attestationCopy`This update changed. Review the new version below.`);
             return;
           }
           if (!sameReviewedVersion(review, next)) {
-            setMessage(attestationCopy("This update changed. Review the new version below."));
+            setMessage(attestationCopy`This update changed. Review the new version below.`);
             return;
           }
           selected = next;
@@ -142,13 +142,13 @@ export function AttestationVersionReview({
           () => deciding.current.delete(selected.id),
         );
         if (!mounted.current) return;
-        if (result === "cancelled") setMessage(attestationCopy("Cancelled."));
-        else setMessage(attestationCopy("Saved. Checking your connection…"));
+        if (result === "cancelled") setMessage(attestationCopy`Cancelled.`);
+        else setMessage(attestationCopy`Saved. Checking your connection…`);
         if (result !== "cancelled") onChanged();
         await load();
       } catch (cause) {
         if (mounted.current) {
-          setMessage(attestationCopy("Your approval wasn't saved. Try again or open details."));
+          setMessage(attestationCopy`Your approval wasn't saved. Try again or open details.`);
           setErrorDetails(cause instanceof Error ? cause.message : "Approval is unavailable.");
           await load().catch(() => {});
         }
@@ -188,7 +188,7 @@ export function AttestationVersionReview({
         <T>Target:</T> {review.targetOrigin}
       </p>
       <p className="break-all">
-        <T>Previous fingerprint:</T> {review.previousFingerprint ?? attestationCopy("None")}
+        <T>Previous fingerprint:</T> {review.previousFingerprint ?? attestationCopy`None`}
       </p>
       <p className="break-all">
         <T>This fingerprint:</T> {review.fingerprint}
@@ -218,11 +218,11 @@ export function AttestationVersionReview({
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-semibold">
-          {management ? attestationCopy("Saved approvals") : attestationCopy("Updates")}
+          {management ? attestationCopy`Saved approvals` : attestationCopy`Updates`}
         </h3>
         {(errorDetails || pending.some((review) => !review.eligible)) && (
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void inspect()}>
-            {busy ? attestationCopy("Checking…") : attestationCopy("Try again")}
+            {busy ? attestationCopy`Checking…` : attestationCopy`Try again`}
           </Button>
         )}
       </div>
@@ -244,13 +244,13 @@ export function AttestationVersionReview({
       {pending.map((review) => (
         <section key={review.id} className="space-y-2 rounded border p-3">
           <h4 className="font-semibold">
-            {reviewName(review)} {review.eligible ? "update" : attestationCopy("needs attention")}
+            {reviewName(review)} {review.eligible ? "update" : attestationCopy`needs attention`}
           </h4>
           <p className="font-medium">{versionChange(review)}</p>
           <p>
             {review.eligible
-              ? attestationCopy("The identity checks passed. Approve this version to continue.")
-              : attestationCopy("We couldn't verify this version. Check again or open details.")}
+              ? attestationCopy`The identity checks passed. Approve this version to continue.`
+              : attestationCopy`We couldn't verify this version. Check again or open details.`}
           </p>
           {review.approvalState !== "approved" && (
             <Button
@@ -311,13 +311,13 @@ export function AttestationVersionReview({
                     if (mounted.current)
                       setMessage(
                         ready
-                          ? attestationCopy("Device approval is ready.")
-                          : attestationCopy("Setup cancelled."),
+                          ? attestationCopy`Device approval is ready.`
+                          : attestationCopy`Setup cancelled.`,
                       );
                   },
                   () => {
                     if (mounted.current)
-                      setMessage(attestationCopy("Couldn't set up device approval."));
+                      setMessage(attestationCopy`Couldn't set up device approval.`);
                   },
                 )
                 .finally(() => {

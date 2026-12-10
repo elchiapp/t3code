@@ -1,6 +1,10 @@
 import type { AgentFeedbackMode } from "@t3tools/contracts";
 import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildRuntimeInstructions,
+  formatGlobalAgentInstructions,
+  splitContextChunks,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
@@ -59,4 +63,19 @@ export function buildCodexAdditionalContext(
     },
     ...(tools ? { t3_code_tools: { kind: "application", value: tools } } : {}),
   };
+}
+
+/** Splits global instructions across numbered entries so Codex never truncates over 4,000 bytes. */
+export function buildCodexGlobalInstructionsContext(
+  instructions?: string,
+): Record<string, V2TurnStartParams__AdditionalContextEntry> | undefined {
+  const formatted = formatGlobalAgentInstructions(instructions);
+  if (formatted === "") return undefined;
+  const chunks = splitContextChunks(formatted, 3_600);
+  return Object.fromEntries(
+    chunks.map((chunk, index) => [
+      `t3_code_global_instructions_${String(index + 1).padStart(2, "0")}`,
+      { kind: "application" as const, value: chunk },
+    ]),
+  );
 }

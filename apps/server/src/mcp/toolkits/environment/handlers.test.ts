@@ -270,3 +270,62 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
     ),
   );
 });
+
+it.effect(
+  "t3_environment_preferences_update and t3_environment_read expose agentInstructions",
+  () => {
+    let saved: ServerSettingsPatch | undefined;
+    let current = {
+      ...DEFAULT_SERVER_SETTINGS,
+      agentInstructions: "Initial global instructions.",
+    };
+    return Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const initial = yield* toolkit
+        .handle("t3_environment_read", {})
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(initial.at(-1)?.result).toMatchObject({
+        preferences: { agentInstructions: "Initial global instructions." },
+      });
+
+      const updated = yield* toolkit
+        .handle("t3_environment_preferences_update", {
+          agentInstructions: "Use OpenTodo as the global control plane.",
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(saved).toEqual({ agentInstructions: "Use OpenTodo as the global control plane." });
+      expect(updated.at(-1)?.result).toMatchObject({
+        agentInstructions: "Use OpenTodo as the global control plane.",
+      });
+
+      const cleared = yield* toolkit
+        .handle("t3_environment_preferences_update", { agentInstructions: "" })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(
+        (cleared.at(-1)?.result as { agentInstructions?: string } | undefined)?.agentInstructions,
+      ).toBeUndefined();
+    }).pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+          Layer.provideMerge(
+            layerEnvironment({
+              getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+              settings: current,
+              updateSettings: (patch) =>
+                Effect.sync(() => {
+                  saved = patch;
+                  current = {
+                    ...current,
+                    ...(patch.agentInstructions === undefined
+                      ? {}
+                      : { agentInstructions: patch.agentInstructions }),
+                  };
+                  return current;
+                }),
+            }),
+          ),
+        ),
+      ),
+    );
+  },
+);

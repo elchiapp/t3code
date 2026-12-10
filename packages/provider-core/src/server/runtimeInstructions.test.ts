@@ -86,4 +86,20 @@ describe("buildRuntimeInstructions", () => {
     assert.include(block, `\n- Not listed: ${128 - shown} more\n</workspace_folders>`);
     assert.isBelow(new TextEncoder().encode(block).length, 4000);
   });
+
+  it("appends global agent instructions only when non-empty", () => {
+    const plain = buildRuntimeInstructions({ harness: "Antigravity" });
+    assert.equal(
+      buildRuntimeInstructions({ harness: "Antigravity", agentInstructions: "   " }),
+      plain,
+    );
+    const withGlobal = buildRuntimeInstructions({
+      harness: "Antigravity",
+      agentInstructions: "Use OpenTodo as the control plane.",
+    });
+    assert.equal(
+      withGlobal,
+      `${plain}\n\n<global_agent_instructions>\nUse OpenTodo as the control plane.\n</global_agent_instructions>`,
+    );
+  });
 });

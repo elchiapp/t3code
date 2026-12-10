@@ -550,12 +550,15 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.promptSuggestionsEnabled),
             Effect.orElseSucceed(() => false),
           );
-      // Read per turn, so the feedback instruction follows the setting without a restart.
-      const agentFeedbackMode = Option.isNone(serverSettings)
-        ? Effect.succeed("off" as const)
+      // Read per turn, so feedback and global agent instructions follow settings without a restart.
+      const agentTurnSettings = Option.isNone(serverSettings)
+        ? Effect.succeed({ agentFeedback: "off" as const, agentInstructions: "" })
         : serverSettings.value.getSettings.pipe(
-            Effect.map((settings) => settings.agentFeedback.mode),
-            Effect.orElseSucceed(() => "off" as const),
+            Effect.map((settings) => ({
+              agentFeedback: settings.agentFeedback.mode,
+              agentInstructions: settings.agentInstructions,
+            })),
+            Effect.orElseSucceed(() => ({ agentFeedback: "off" as const, agentInstructions: "" })),
           );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
@@ -3090,8 +3093,14 @@ export const layerWithOptions = (
             ),
           startTurn: (input) =>
             busyTurn(input, () =>
-              agentFeedbackMode.pipe(
-                Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
+              agentTurnSettings.pipe(
+                Effect.flatMap(({ agentFeedback, agentInstructions }) =>
+                  runtime.startTurn({
+                    ...input,
+                    agentFeedback,
+                    ...(agentInstructions.length > 0 ? { agentInstructions } : {}),
+                  }),
+                ),
                 turnMetrics("send", input.modelSelection.model),
               ),
             ),

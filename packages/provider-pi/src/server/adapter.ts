@@ -75,6 +75,7 @@ import {
   type PiRpcError,
   type PiRpcRecord,
 } from "./rpc.ts";
+import { formatGlobalAgentInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   buildPiRpcLaunch,
   materializePiT3McpExtension,
@@ -517,6 +518,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const extensionPath = yield* provideCacheFs(
         materializePiT3McpExtension(host.paths.providerStatusCacheDir),
       );
+      const agentInstructionsPath = path.join(
+        path.dirname(extensionPath),
+        `pi-agent-instructions-${input.providerSessionId.replaceAll(/[^a-zA-Z0-9._-]/g, "_")}.txt`,
+      );
+      yield* Scope.addFinalizer(
+        scope,
+        fileSystem.remove(agentInstructionsPath, { force: true }).pipe(Effect.ignore),
+      );
       const resolvedLaunchArgs = resolvePiLaunchArgs(options.settings.launchArgs);
       if (!resolvedLaunchArgs.ok) {
         return yield* protocolError(resolvedLaunchArgs.message);
@@ -551,6 +560,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             environment: { ...options.environment, T3CODE_THREAD_ID: input.threadId },
             mcpSession,
             extensionPath,
+            agentInstructionsPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
           });
@@ -3540,6 +3550,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             }
             // Resolve attachments before turn installation so failures cannot strand activeTurn.
             // Inject instructions through before_agent_start; wrapping user text breaks slash-command expansion.
+            const formattedGlobalInstructions = formatGlobalAgentInstructions(
+              turnInput.agentInstructions,
+            );
+            yield* (
+              formattedGlobalInstructions.length > 0
+                ? fileSystem.writeFileString(agentInstructionsPath, formattedGlobalInstructions)
+                : fileSystem.remove(agentInstructionsPath, { force: true })
+            ).pipe(Effect.ignore);
             const compactCommand = continuation
               ? null
               : parsePiCompactCommand(turnInput.message.text);

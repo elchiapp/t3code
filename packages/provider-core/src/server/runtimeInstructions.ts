@@ -19,6 +19,7 @@ If available, call link_issue for each issue you take on or file, even via CLI; 
 export function buildRuntimeInstructions(runtime: {
   readonly harness: string;
   readonly agentFeedback?: AgentFeedbackMode;
+  readonly agentInstructions?: string | undefined;
   readonly model?: string | undefined;
   readonly modelName?: string | undefined;
   readonly reasoningEffort?: string | undefined;
@@ -40,11 +41,60 @@ export function buildRuntimeInstructions(runtime: {
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
+  const globalInstructions = formatGlobalAgentInstructions(runtime.agentInstructions);
   const linked =
     runtime.pullRequestLinking === false
       ? runtimeInfo
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
-  return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
+  return [
+    linked + feedback,
+    ...(workspace === "" ? [] : [workspace]),
+    ...(globalInstructions === "" ? [] : [globalInstructions]),
+  ].join("\n\n");
+}
+
+/** Wraps environment-wide user instructions cleanly; empty when unset so default prompts stay untouched. */
+export function formatGlobalAgentInstructions(instructions?: string): string {
+  const trimmed = instructions?.trim() ?? "";
+  if (trimmed.length === 0) return "";
+  return `<global_agent_instructions>\n${trimmed}\n</global_agent_instructions>`;
+}
+
+/** Splits UTF-8 text into byte-bounded chunks on line/character boundaries (for Codex's 4,000-byte entry cap). */
+export function splitContextChunks(
+  value: string,
+  maxBytes = WORKSPACE_INSTRUCTIONS_MAX_BYTES,
+): ReadonlyArray<string> {
+  if (value.length === 0) return [];
+  if (byteLength(value) <= maxBytes) return [value];
+  const chunks: Array<string> = [];
+  let current = "";
+  const pushCurrent = () => {
+    if (current.length > 0) {
+      chunks.push(current);
+      current = "";
+    }
+  };
+  for (const line of value.split("\n")) {
+    const candidate = current.length === 0 ? line : `${current}\n${line}`;
+    if (byteLength(candidate) <= maxBytes) {
+      current = candidate;
+      continue;
+    }
+    pushCurrent();
+    if (byteLength(line) <= maxBytes) {
+      current = line;
+      continue;
+    }
+    for (const char of Array.from(line)) {
+      if (byteLength(current + char) > maxBytes) {
+        pushCurrent();
+      }
+      current += char;
+    }
+  }
+  pushCurrent();
+  return chunks;
 }
 
 function toSingleLine(value: string): string {

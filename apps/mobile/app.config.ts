@@ -519,6 +519,9 @@ config.ios = {
   associatedDomains: [],
 };
 config.updates = { enabled: false };
+const privatePushRelayUrl = process.env.T3CODE_PRIVATE_PUSH_RELAY_URL?.trim() || null;
+const privatePushRelayToken = process.env.T3CODE_PRIVATE_PUSH_RELAY_TOKEN?.trim() || null;
+
 config.extra = {
   ...config.extra,
   // expo-observe (upstream v0.1.9) aborts JS startup without a project ID. This ID belongs to no
@@ -527,7 +530,10 @@ config.extra = {
     projectId: "20c376d3-10e2-4878-ab88-b2ccf194ce23",
     observe: { endpointUrl: "https://observe.invalid" },
   },
-  relay: { url: null },
+  relay: {
+    url: privatePushRelayUrl,
+    clientToken: privatePushRelayUrl && privatePushRelayToken ? privatePushRelayToken : null,
+  },
   clerk: { publishableKey: null, jwtTemplate: null },
   observability: { tracesUrl: null, tracesDataset: null, tracesToken: null },
 };

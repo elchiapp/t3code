@@ -34,5 +34,19 @@ it.each([
     observe: { endpointUrl: "https://observe.invalid" },
   });
   expect(config.extra?.clerk.publishableKey).toBeNull();
+  expect(config.extra?.relay).toEqual({ url: null, clientToken: null });
   expect(config.ios?.associatedDomains).toEqual([]);
+});
+
+it("wires private push relay config from build env vars without enabling Clerk", async () => {
+  vi.resetModules();
+  vi.stubEnv("APP_VARIANT", "production");
+  vi.stubEnv("T3CODE_PRIVATE_PUSH_RELAY_URL", "https://relay.tailnet.ts.net:8448");
+  vi.stubEnv("T3CODE_PRIVATE_PUSH_RELAY_TOKEN", "jwt.payload.secret");
+  const config = (await import("./app.config.ts")).default;
+  expect(config.extra?.relay).toEqual({
+    url: "https://relay.tailnet.ts.net:8448",
+    clientToken: "jwt.payload.secret",
+  });
+  expect(config.extra?.clerk.publishableKey).toBeNull();
 });

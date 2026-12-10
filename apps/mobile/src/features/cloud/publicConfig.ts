@@ -21,6 +21,7 @@ export interface CloudPublicConfig {
   };
   readonly relay: {
     readonly url: string | null;
+    readonly clientToken: string | null;
   };
   readonly observability: {
     readonly tracesUrl: string | null;
@@ -64,6 +65,7 @@ export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig
     },
     relay: {
       url: normalizeSecureRelayUrl(trimNonEmpty(extra?.relay?.url) ?? ""),
+      clientToken: trimNonEmpty(extra?.relay?.clientToken),
     },
     observability: {
       tracesUrl: normalizeSecureUrl(extra?.observability?.tracesUrl),
@@ -76,6 +78,12 @@ export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig
 export function hasCloudPublicConfig(): boolean {
   const config = resolveCloudPublicConfig();
   return Boolean(config.clerk.publishableKey && config.clerk.jwtTemplate && config.relay.url);
+}
+
+/** True when built against a self-hosted private push relay without Clerk. */
+export function hasPrivatePushRelayConfig(): boolean {
+  const config = resolveCloudPublicConfig();
+  return Boolean(!config.clerk.publishableKey && config.relay.url && config.relay.clientToken);
 }
 
 type Configured<T> = {

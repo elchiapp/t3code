@@ -62,7 +62,7 @@ export function createSidebarCollisionDetection(
           )
           .find((container) => container !== undefined);
         const activeBottom = nextHeader?.node.current?.getBoundingClientRect().top;
-        if (boundarySection === "pinned" || (activeBottom != null && pointer.y < activeBottom)) {
+        if (boundarySection === "pinned" || activeBottom == null || pointer.y < activeBottom) {
           const target = collisions.find((collision) => {
             const id = String(collision.id);
             if (!sections.has(id)) {
@@ -188,8 +188,10 @@ export function createSidebarSortingStrategy(input: {
       marker("snoozed-header");
       projected.push(...groups.snoozed);
     }
-    marker("settled-header");
-    section("settled");
+    if (items.some((item) => item.kind === "marker" && item.marker === "settled-header")) {
+      marker("settled-header");
+      section("settled");
+    }
     const heights = projected.map((item) => {
       const index = indices.get(sidebarListItemId(item));
       const rect = index === undefined ? undefined : rects[index];

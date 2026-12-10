@@ -315,6 +315,23 @@ describe("sidebar drag projection", () => {
     const smaller = layout(pinned, "p1", "a1", 0.75);
     expect(strategy({ ...smaller, index: 2 })?.y).toBe(-62.5);
   });
+
+  it("projects reordering across pinned and active when shelves are hidden by status filters", () => {
+    const filteredItems = [
+      pinnedHeader,
+      thread("p1", "pinned"),
+      divider,
+      thread("a1", "active"),
+      thread("a2", "active"),
+    ];
+    const result = preview(
+      { items: filteredItems, settledOrder: [], settledExpanded: false },
+      "a2",
+      "a1",
+    );
+    expect(result.get("a1")?.y).toBe(83);
+    expect(result.get("p1")?.y).toBe(0);
+  });
 });
 
 describe("lifted card clearance", () => {

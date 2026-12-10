@@ -17,6 +17,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     projectExpandedById: {},
     projectOrder: [],
     sidebarProjectScopeKeys: [],
+    sidebarStatusFilters: [],
     threadLastVisitedAtById: {},
     defaultAdvertisedEndpointKey: null,
     pullRequestMergeMethod: "merge",
@@ -87,8 +88,17 @@ describe("parsePersistedState", () => {
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
+      sidebarStatusFilters: [],
       pullRequestMergeMethod: "merge",
     });
+  });
+
+  it("sanitizes and orders persisted sidebar status filters", () => {
+    const parsed = parsePersistedState({
+      sidebarStatusFilters: ["done", "bogus" as never, "working", "done"],
+    });
+
+    expect(parsed.sidebarStatusFilters).toEqual(["working", "done"]);
   });
 });
 
@@ -135,6 +145,8 @@ describe("uiStateStore persistence", () => {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
+      sidebarProjectScopeKeys: ["project-a"],
+      sidebarStatusFilters: ["working", "needs_input"],
     });
 
     persistState(state);
@@ -151,8 +163,9 @@ describe("uiStateStore persistence", () => {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
-      sidebarProjectScopeKeys: [],
-      sidebarProjectScopeKey: null,
+      sidebarProjectScopeKeys: ["project-a"],
+      sidebarProjectScopeKey: "project-a",
+      sidebarStatusFilters: ["working", "needs_input"],
       pullRequestMergeMethod: "merge",
     });
     expect(parsePersistedState(persisted)).toEqual({

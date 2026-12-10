@@ -47,11 +47,13 @@ import {
   useQuietThreadShells,
   useServerConfigs,
 } from "../state/entities";
-import { useEnvironmentIdentities } from "../state/environments";
+import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
+import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
+import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
@@ -945,5 +947,333 @@ describe("sidebar thread card layout", () => {
       await userEvent.hover(card);
       expect(overflowingParts(card), `${state} hovered`).toEqual([]);
     }
+  });
+});
+
+describe("sidebar status filter pills", () => {
+  it("renders three hollow pills under search, toggles multi-select filtering, and clears empty states", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(() => useUiStateStore.getState().setSidebarStatusFilters([]));
+    useUiStateStore.getState().setSidebarStatusFilters([]);
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: true });
+
+    const activeProject = project("active");
+    const envId = activeProject.environmentId;
+    const runningRuntime = {
+      status: "running" as const,
+      activeRunId: null,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: "Codex",
+      lastError: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const threads: EnvironmentThreadShell[] = [
+      makeThreadFixture({
+        environmentId: envId,
+        id: ThreadId.make("thread-working"),
+        projectId: activeProject.id,
+        title: "Build release",
+        activeOrderKey: "b",
+        runtime: runningRuntime,
+      }),
+      makeThreadFixture({
+        environmentId: envId,
+        id: ThreadId.make("thread-input"),
+        projectId: activeProject.id,
+        title: "Approve migration",
+        activeOrderKey: "c",
+        hasPendingApprovals: true,
+      }),
+      makeThreadFixture({
+        environmentId: envId,
+        id: ThreadId.make("thread-done"),
+        projectId: activeProject.id,
+        title: "Shipped PR",
+        activeOrderKey: "d",
+      }),
+      makeThreadFixture({
+        environmentId: envId,
+        id: ThreadId.make("thread-settled"),
+        projectId: activeProject.id,
+        title: "Old settled thread",
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ];
+
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [envId, { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig],
+      ]),
+    );
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: envId, projectId: activeProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    const group = screen.getByRole("group", { name: "Filter threads by status" });
+    const workingPill = group.getByRole("button", { name: "Working", exact: true });
+    const needsInputPill = group.getByRole("button", { name: "Needs input", exact: true });
+    const donePill = group.getByRole("button", { name: "Done", exact: true });
+
+    await expect.element(workingPill).toHaveAttribute("aria-pressed", "false");
+    await expect.element(needsInputPill).toHaveAttribute("aria-pressed", "false");
+    await expect.element(donePill).toHaveAttribute("aria-pressed", "false");
+    expect(workingPill.element().getAttribute("data-selected")).toBeNull();
+
+    // Pills sit directly below the search box.
+    const searchRect = screen
+      .getByRole("combobox", { name: "Search threads" })
+      .element()
+      .getBoundingClientRect();
+    const groupRect = group.element().getBoundingClientRect();
+    expect(groupRect.top).toBeGreaterThanOrEqual(searchRect.bottom);
+
+    // Filter to Working: lifts working rows out of the Working shelf and hides others + Settled shelf.
+    await userEvent.click(workingPill);
+    await expect.element(workingPill).toHaveAttribute("aria-pressed", "true");
+    await expect.element(workingPill).toHaveAttribute("data-selected", "true");
+    await expect.element(screen.getByText("Build release")).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Approve migration");
+    expect(screen.container.textContent).not.toContain("Shipped PR");
+    expect(screen.container.querySelector('[data-testid="sidebar-settled-header"]')).toBeNull();
+
+    // Multi-select: add Needs input.
+    await userEvent.click(needsInputPill);
+    await expect.element(needsInputPill).toHaveAttribute("aria-pressed", "true");
+    await expect.element(screen.getByText("Build release")).toBeVisible();
+    await expect.element(screen.getByText("Approve migration")).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Shipped PR");
+
+    // Composes with search.
+    const searchInput = screen.getByRole("combobox", { name: "Search threads" });
+    await userEvent.type(searchInput, "Shipped");
+    await expect.element(screen.getByText("No threads found")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Clear thread search" }));
+
+    // Empty state when no threads match the selected filter.
+    vi.mocked(useQuietThreadShells).mockReturnValue(
+      threads.filter((t) => t.id !== ThreadId.make("thread-input")),
+    );
+    await userEvent.click(workingPill);
+    await expect.element(screen.getByText("No threads needing input")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Clear filter", exact: true }));
+    await expect.element(needsInputPill).toHaveAttribute("aria-pressed", "false");
+    await expect.element(screen.getByText("Shipped PR")).toBeVisible();
+  });
+
+  it("allows manual drag sorting within a filtered Working view without disturbing hidden threads", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(() => useUiStateStore.getState().setSidebarStatusFilters([]));
+    useUiStateStore.getState().setSidebarStatusFilters(["working"]);
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: true });
+
+    const activeProject = project("active");
+    const envId = activeProject.environmentId;
+    const runningRuntime = {
+      status: "running" as const,
+      activeRunId: null,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: "Codex",
+      lastError: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const threads: EnvironmentThreadShell[] = [
+      makeThreadFixture({
+        environmentId: envId,
+        id: ThreadId.make("work-1"),
+        projectId: activeProject.id,
+        title: "Work One",
+        activeOrderKey: "b",
+        runtime: runningRuntime,
+      }),
+      makeThreadFixture({
+        environmentId: envId,
+        id: ThreadId.make("done-hidden"),
+        projectId: activeProject.id,
+        title: "Hidden Done",
+        activeOrderKey: "c",
+      }),
+      makeThreadFixture({
+        environmentId: envId,
+        id: ThreadId.make("work-2"),
+        projectId: activeProject.id,
+        title: "Work Two",
+        activeOrderKey: "d",
+        runtime: runningRuntime,
+      }),
+      makeThreadFixture({
+        environmentId: envId,
+        id: ThreadId.make("work-3"),
+        projectId: activeProject.id,
+        title: "Work Three",
+        activeOrderKey: "e",
+        runtime: runningRuntime,
+      }),
+    ];
+
+    const command = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([envId]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [envId, { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig],
+      ]),
+    );
+    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useOrchestrationCommand).mockReturnValue(command);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: envId, projectId: activeProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useConnectedEnvironmentIds).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
+      vi.mocked(useEnvironmentScope).mockReset();
+      vi.mocked(readEnvironmentScope).mockReset();
+      vi.mocked(useOrchestrationCommand).mockReset();
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex h-[560px] w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText("Work One")).toBeVisible();
+    await expect.element(screen.getByText("Work Three")).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Hidden Done");
+
+    const row2 = screen.container.querySelector<HTMLElement>('[data-thread-item="local:work-2"]')!;
+    const row3 = screen.container.querySelector<HTMLElement>('[data-thread-item="local:work-3"]')!;
+    const rect2 = row2.getBoundingClientRect();
+    const rect3 = row3.getBoundingClientRect();
+    const startX = rect3.left + rect3.width / 2;
+    const startY = rect3.top + rect3.height / 2;
+    const targetY = rect2.top + rect2.height / 2;
+
+    await act(() => {
+      row3.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          cancelable: true,
+          isPrimary: true,
+          pointerId: 1,
+          button: 0,
+          buttons: 1,
+          clientX: startX,
+          clientY: startY,
+        }),
+      );
+    });
+    await act(() => {
+      document.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          cancelable: true,
+          isPrimary: true,
+          pointerId: 1,
+          buttons: 1,
+          clientX: startX,
+          clientY: startY - 12,
+        }),
+      );
+    });
+    await act(() => {
+      document.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          cancelable: true,
+          isPrimary: true,
+          pointerId: 1,
+          buttons: 1,
+          clientX: startX,
+          clientY: targetY,
+        }),
+      );
+    });
+    await act(() => {
+      document.dispatchEvent(
+        new PointerEvent("pointerup", {
+          bubbles: true,
+          cancelable: true,
+          isPrimary: true,
+          pointerId: 1,
+          buttons: 0,
+          clientX: startX,
+          clientY: targetY,
+        }),
+      );
+    });
+
+    await expect
+      .poll(() =>
+        command.mock.calls.find(
+          ([payload]) =>
+            payload &&
+            typeof payload === "object" &&
+            "input" in payload &&
+            (payload as { input?: { threadId?: string; orderKey?: string } }).input?.threadId ===
+              "work-3" &&
+            typeof (payload as { input?: { orderKey?: string } }).input?.orderKey === "string",
+        ),
+      )
+      .toBeDefined();
+
+    const reorderCall = command.mock.calls.find(
+      ([payload]) =>
+        payload &&
+        typeof payload === "object" &&
+        "input" in payload &&
+        (payload as { input?: { threadId?: string; orderKey?: string } }).input?.threadId ===
+          "work-3",
+    )?.[0] as { input: { threadId: string; orderKey: string } };
+    expect(reorderCall.input.orderKey > "b").toBe(true);
+    expect(reorderCall.input.orderKey < "d").toBe(true);
+    expect(reorderCall.input.orderKey).not.toBe("c");
   });
 });

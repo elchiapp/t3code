@@ -1,6 +1,6 @@
 {
   "name": "@t3tools/contracts",
-  "version": "0.1.14-turing.30",
+  "version": "0.1.14-turing.31",
   "private": true,
   "files": [
     "dist"

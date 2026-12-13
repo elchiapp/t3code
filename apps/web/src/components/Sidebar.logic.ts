@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
+  resolveThreadListRowStatus,
   resolveThreadListStatus,
   type ThreadListStatusInput,
 } from "@t3tools/client-runtime/state/thread-status";
@@ -55,7 +56,11 @@ import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activit
 import { observeIntersection } from "../lib/observeIntersection";
 import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-runtime/clock";
 import { useDeadlinePassed } from "../hooks/useDeadline";
-import { legacyProjectCwdPreferenceKey } from "../uiStateStore";
+import {
+  legacyProjectCwdPreferenceKey,
+  SIDEBAR_STATUS_FILTERS,
+  type SidebarStatusFilter,
+} from "../uiStateStore";
 import { isElectron } from "../env";
 import { shouldShowThreadJumpHintsForModifiers } from "../keybindings";
 import { isTerminalFocused, subscribeToTerminalFocusChanges } from "../lib/terminalFocus";
@@ -1261,6 +1266,69 @@ export function reduceSidebarProjectScopeMenuState(
     case "project-settings-opened":
       return { open: false, query: "" };
   }
+}
+
+export { SIDEBAR_STATUS_FILTERS, type SidebarStatusFilter };
+
+export type SidebarStatusFilterInput = ThreadStatusInput & ThreadListStatusInput;
+
+export function toggleSidebarStatusFilter(
+  current: readonly SidebarStatusFilter[],
+  filter: SidebarStatusFilter,
+): SidebarStatusFilter[] {
+  const next = new Set(current);
+  if (!next.delete(filter)) next.add(filter);
+  return SIDEBAR_STATUS_FILTERS.filter((candidate) => next.has(candidate));
+}
+
+export function resolveSidebarStatusFilterBucket(
+  thread: SidebarStatusFilterInput,
+): SidebarStatusFilter {
+  const status = resolveThreadListRowStatus(thread);
+  if (
+    status === "approval" ||
+    status === "input" ||
+    status === "request" ||
+    status === "limited" ||
+    status === "failed"
+  ) {
+    return "needs_input";
+  }
+  const hasPlanReadyPrompt =
+    !thread.hasPendingUserInput &&
+    thread.interactionMode === "plan" &&
+    isLatestRunSettled(thread.latestRun, thread.runtime) &&
+    thread.hasActionableProposedPlan;
+  if (
+    status === "connecting" ||
+    status === "reconnecting" ||
+    status === "offline" ||
+    status === "preparing" ||
+    status === "working"
+  ) {
+    return "working";
+  }
+  if (hasUnseenRunFailure(thread)) {
+    return "needs_input";
+  }
+  if (status === "waiting") {
+    return hasPlanReadyPrompt && thread.runtime?.status === "idle" ? "needs_input" : "working";
+  }
+  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) {
+    return "working";
+  }
+  if (hasPlanReadyPrompt) {
+    return "needs_input";
+  }
+  return "done";
+}
+
+export function matchesSidebarStatusFilters(
+  thread: SidebarStatusFilterInput,
+  filters: readonly SidebarStatusFilter[],
+): boolean {
+  if (filters.length === 0) return true;
+  return filters.includes(resolveSidebarStatusFilterBucket(thread));
 }
 
 export function resolveWorkingStartedAt(

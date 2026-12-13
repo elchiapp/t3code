@@ -17,7 +17,9 @@ import {
   resolveScopedNewThreadProjectRef,
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
+  matchesSidebarStatusFilters,
   pinOrderKeyBetween,
+  resolveSidebarStatusFilterBucket,
   resolveSidebarSweepKeys,
   resolveThreadStatusPill,
   resolveSidebarDropTarget,
@@ -27,9 +29,11 @@ import {
   resolveSidebarReorderableThreadKeys,
   sortPinnedThreadsForSidebar,
   shouldNavigateAfterThreadPark,
+  toggleSidebarStatusFilter,
   type SidebarListItem,
   type SidebarListMarker,
   type SidebarSection,
+  type SidebarStatusFilterInput,
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
   threadGroupDestinations,
@@ -1111,5 +1115,243 @@ describe("resolveScopedNewThreadProjectRef", () => {
         viewed: { environmentId: "env-remote", projectId: "api-remote" },
       }),
     ).toBe(remote);
+  });
+});
+
+describe("sidebar status filter classification and filtered manual sorting", () => {
+  const baseThread: SidebarStatusFilterInput = {
+    hasActionableProposedPlan: false,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    interactionMode: "default",
+    latestRun: null,
+    runtime: null,
+    blockedOnThreadWait: false,
+    connectionPhase: "connected",
+    remoteWorking: false,
+    pendingBackgroundTasks: [],
+    lastVisitedAt: undefined,
+  };
+
+  it("partitions every active thread state into working, needs_input, or done", () => {
+    const runningRuntime = {
+      status: "running" as const,
+      activeRunId: RunId.make("run-1"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: "Codex",
+      lastError: null,
+      updatedAt: "2026-03-09T10:00:00.000Z",
+    };
+
+    expect(
+      resolveSidebarStatusFilterBucket({ ...baseThread, runtime: runningRuntime }),
+      "running thread",
+    ).toBe("working");
+    expect(
+      resolveSidebarStatusFilterBucket({
+        ...baseThread,
+        runtime: { ...runningRuntime, status: "preparing" },
+      }),
+      "preparing thread",
+    ).toBe("working");
+    expect(
+      resolveSidebarStatusFilterBucket({
+        ...baseThread,
+        runtime: runningRuntime,
+        blockedOnThreadWait: true,
+      }),
+      "waiting on child thread",
+    ).toBe("working");
+    expect(
+      resolveSidebarStatusFilterBucket({ ...baseThread, remoteWorking: true }),
+      "remote working thread",
+    ).toBe("working");
+    expect(
+      resolveSidebarStatusFilterBucket({
+        ...baseThread,
+        runtime: runningRuntime,
+        connectionPhase: "reconnecting",
+      }),
+      "reconnecting active thread",
+    ).toBe("working");
+    expect(
+      resolveSidebarStatusFilterBucket({
+        ...baseThread,
+        pendingBackgroundTasks: [
+          {
+            taskId: "bg-1",
+            description: "Watching pull request #7",
+            kind: "monitor" as const,
+            awaited: true as const,
+          },
+        ],
+      }),
+      "pending background monitor",
+    ).toBe("working");
+
+    expect(
+      resolveSidebarStatusFilterBucket({
+        ...baseThread,
+        runtime: runningRuntime,
+        hasPendingApprovals: true,
+      }),
+      "pending approval takes precedence over running",
+    ).toBe("needs_input");
+    expect(
+      resolveSidebarStatusFilterBucket({ ...baseThread, hasPendingUserInput: true }),
+      "pending user input",
+    ).toBe("needs_input");
+    expect(
+      resolveSidebarStatusFilterBucket({
+        ...baseThread,
+        pendingSubagentRequest: "approval",
+      }),
+      "subagent approval request",
+    ).toBe("needs_input");
+    expect(
+      resolveSidebarStatusFilterBucket({
+        ...baseThread,
+        pendingGuestMessageCount: 1,
+      }),
+      "guest request",
+    ).toBe("needs_input");
+    expect(
+      resolveSidebarStatusFilterBucket({
+        ...baseThread,
+        interactionMode: "plan",
+        hasActionableProposedPlan: true,
+        latestRun: makeLatestRun(),
+        runtime: { ...runningRuntime, status: "idle", activeRunId: null },
+      }),
+      "settled actionable plan while runtime idle",
+    ).toBe("needs_input");
+    expect(
+      resolveSidebarStatusFilterBucket({
+        ...baseThread,
+        runtime: { ...runningRuntime, status: "failed", lastErrorClass: "usage_limit" },
+      }),
+      "usage-limited thread",
+    ).toBe("needs_input");
+    expect(
+      resolveSidebarStatusFilterBucket({
+        ...baseThread,
+        runtime: { ...runningRuntime, status: "failed", activeRunId: null },
+        latestRun: {
+          ...makeLatestRun({ completedAt: "2026-03-09T10:05:00.000Z" }),
+          status: "failed",
+        },
+        lastVisitedAt: "2026-03-09T10:00:00.000Z",
+      }),
+      "unseen failed run",
+    ).toBe("needs_input");
+    expect(
+      resolveSidebarStatusFilterBucket({
+        ...baseThread,
+        runtime: { ...runningRuntime, status: "failed", activeRunId: null },
+        latestRun: {
+          ...makeLatestRun({ completedAt: "2026-03-09T10:05:00.000Z" }),
+          status: "failed",
+        },
+        lastVisitedAt: "2026-03-09T10:06:00.000Z",
+      }),
+      "already-opened failed run settles to done",
+    ).toBe("done");
+
+    expect(
+      resolveSidebarStatusFilterBucket({
+        ...baseThread,
+        latestRun: makeLatestRun({ completedAt: "2026-03-09T10:05:00.000Z" }),
+        lastVisitedAt: "2026-03-09T10:00:00.000Z",
+      }),
+      "unseen completion",
+    ).toBe("done");
+    expect(
+      resolveSidebarStatusFilterBucket({
+        ...baseThread,
+        latestRun: makeLatestRun({ completedAt: "2026-03-09T10:05:00.000Z" }),
+        lastVisitedAt: "2026-03-09T10:06:00.000Z",
+      }),
+      "already-read completed thread stays in done",
+    ).toBe("done");
+  });
+
+  it("toggles multi-select status filters in canonical order", () => {
+    expect(toggleSidebarStatusFilter([], "done")).toEqual(["done"]);
+    expect(toggleSidebarStatusFilter(["done"], "working")).toEqual(["working", "done"]);
+    expect(toggleSidebarStatusFilter(["working", "done"], "done")).toEqual(["working"]);
+    expect(matchesSidebarStatusFilters(baseThread, [])).toBe(true);
+    expect(matchesSidebarStatusFilters(baseThread, ["working"])).toBe(false);
+    expect(matchesSidebarStatusFilters(baseThread, ["working", "done"])).toBe(true);
+  });
+
+  it("reorders inside a filtered view without disturbing hidden threads' keys", () => {
+    const allActive = [
+      { id: "done-1", activeOrderKey: "a", createdAt: "2026-03-09T10:05:00.000Z" },
+      { id: "work-1", activeOrderKey: "b", createdAt: "2026-03-09T10:04:00.000Z" },
+      { id: "done-2", activeOrderKey: "c", createdAt: "2026-03-09T10:03:00.000Z" },
+      { id: "work-2", activeOrderKey: "d", createdAt: "2026-03-09T10:02:00.000Z" },
+      { id: "work-3", activeOrderKey: "e", createdAt: "2026-03-09T10:01:00.000Z" },
+    ];
+    const activeKeysById = new Map(
+      allActive.map((thread) => [thread.id, activeThreadSortKey(thread)] as const),
+    );
+    const visibleWorking = ["work-1", "work-2", "work-3"];
+    const items: SidebarListItem[] = [
+      { kind: "marker", marker: "pinned-header" },
+      { kind: "marker", marker: "pinned-divider" },
+      { kind: "marker", marker: "active-placeholder" },
+      ...visibleWorking.map((key) => ({
+        kind: "thread" as const,
+        key,
+        section: "active" as const,
+      })),
+    ];
+
+    const target = resolveSidebarDropTarget(items, "work-3", "work-2");
+    expect(target).toEqual({
+      section: "active",
+      pinnedOrder: [],
+      activeOrder: ["work-1", "work-3", "work-2"],
+      rows: ["work-1", "work-3", "work-2"],
+      group: null,
+    });
+
+    const plan = planSidebarThreadDrop({
+      activeKey: "work-3",
+      activeSection: "active",
+      target: target!,
+      pinnedOrder: [],
+      pinnedKeysById: new Map(),
+      activeOrder: visibleWorking,
+      activeKeysById,
+      reorderableKeys: new Set(allActive.map((thread) => thread.id)),
+    });
+
+    expect(plan.kind).toBe("move-active");
+    if (plan.kind !== "move-active") return;
+    expect(plan.assignments).toHaveLength(1);
+    const assignment = plan.assignments[0]!;
+    const { id, orderKey } = assignment;
+    expect(id).toBe("work-3");
+    expect(orderKey > "b").toBe(true);
+    expect(orderKey < "d").toBe(true);
+    // Must not collide with hidden done-2 ("c").
+    expect(orderKey).not.toBe("c");
+
+    const updated = allActive.map((thread) =>
+      thread.id === id ? { ...thread, activeOrderKey: orderKey } : thread,
+    );
+    const fullSortedIds = sortActiveThreadsByOrderKey(updated).map((thread) => thread.id);
+    expect(fullSortedIds.filter((candidate) => candidate.startsWith("work-"))).toEqual([
+      "work-1",
+      "work-3",
+      "work-2",
+    ]);
+    expect(fullSortedIds.filter((candidate) => candidate.startsWith("done-"))).toEqual([
+      "done-1",
+      "done-2",
+    ]);
   });
 });

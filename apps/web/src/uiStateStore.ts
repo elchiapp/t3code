@@ -18,6 +18,26 @@ const LEGACY_PERSISTED_STATE_KEYS = [
   "codething:renderer-state:v1",
 ] as const;
 
+export const SIDEBAR_STATUS_FILTERS = ["working", "needs_input", "done"] as const;
+export type SidebarStatusFilter = (typeof SIDEBAR_STATUS_FILTERS)[number];
+
+function isSidebarStatusFilter(value: unknown): value is SidebarStatusFilter {
+  return value === "working" || value === "needs_input" || value === "done";
+}
+
+function sanitizeSidebarStatusFilters(value: unknown): SidebarStatusFilter[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const selected = new Set<SidebarStatusFilter>();
+  for (const entry of value) {
+    if (isSidebarStatusFilter(entry)) {
+      selected.add(entry);
+    }
+  }
+  return SIDEBAR_STATUS_FILTERS.filter((filter) => selected.has(filter));
+}
+
 export interface PersistedUiState {
   projectExpandedById?: Record<string, boolean>;
   projectOrder?: string[];
@@ -28,6 +48,7 @@ export interface PersistedUiState {
   defaultAdvertisedEndpointKey?: string | null;
   sidebarProjectScopeKey?: string | null;
   sidebarProjectScopeKeys?: string[];
+  sidebarStatusFilters?: SidebarStatusFilter[];
   pullRequestMergeMethod?: string;
 }
 
@@ -35,6 +56,7 @@ export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
   projectOrder: string[];
   sidebarProjectScopeKeys: string[];
+  sidebarStatusFilters: SidebarStatusFilter[];
 }
 
 export interface UiThreadState {
@@ -56,6 +78,7 @@ const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
   sidebarProjectScopeKeys: [],
+  sidebarStatusFilters: [],
   threadLastVisitedAtById: {},
   defaultAdvertisedEndpointKey: null,
   pullRequestMergeMethod: "merge",
@@ -144,6 +167,7 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     sidebarProjectScopeKeys: sanitizeStringArray(
       parsed.sidebarProjectScopeKeys ?? [parsed.sidebarProjectScopeKey],
     ),
+    sidebarStatusFilters: sanitizeSidebarStatusFilters(parsed.sidebarStatusFilters),
     pullRequestMergeMethod: isPullRequestMergeMethod(parsed.pullRequestMergeMethod)
       ? parsed.pullRequestMergeMethod
       : initialState.pullRequestMergeMethod,
@@ -190,6 +214,7 @@ export function persistState(state: UiState): void {
           state.sidebarProjectScopeKeys.length === 1
             ? (state.sidebarProjectScopeKeys[0] ?? null)
             : null,
+        sidebarStatusFilters: state.sidebarStatusFilters,
         pullRequestMergeMethod: state.pullRequestMergeMethod,
       } satisfies PersistedUiState),
     );
@@ -274,6 +299,20 @@ function setSidebarProjectScopeKeys(state: UiState, projectKeys: readonly string
   return {
     ...state,
     sidebarProjectScopeKeys: nextKeys,
+  };
+}
+
+function setSidebarStatusFilters(state: UiState, filters: readonly SidebarStatusFilter[]): UiState {
+  const nextFilters = sanitizeSidebarStatusFilters(filters);
+  if (
+    nextFilters.length === state.sidebarStatusFilters.length &&
+    nextFilters.every((filter, index) => filter === state.sidebarStatusFilters[index])
+  ) {
+    return state;
+  }
+  return {
+    ...state,
+    sidebarStatusFilters: nextFilters,
   };
 }
 
@@ -365,6 +404,7 @@ interface UiStateStore extends UiState {
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
   setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
+  setSidebarStatusFilters: (filters: readonly SidebarStatusFilter[]) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
   reorderProjects: (
@@ -384,6 +424,7 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) => setDefaultAdvertisedEndpointKey(state, key)),
   setSidebarProjectScopeKeys: (projectKeys) =>
     set((state) => setSidebarProjectScopeKeys(state, projectKeys)),
+  setSidebarStatusFilters: (filters) => set((state) => setSidebarStatusFilters(state, filters)),
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),

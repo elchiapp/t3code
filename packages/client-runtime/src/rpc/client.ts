@@ -1,3 +1,4 @@
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import { msg } from "gt-i18n";
 import {
   MarkedText,
@@ -181,7 +182,9 @@ export type EnvironmentRpcStreamFailure<TTag extends EnvironmentStreamRpcTag> =
     ? E
     : never;
 
-export const currentSession = Effect.fn("EnvironmentRpc.currentSession")(function* () {
+export const currentSession = Effect.fn("EnvironmentRpc.currentSession", {
+  attributes: routineSpan,
+})(function* () {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   return yield* SubscriptionRef.get(supervisor.session).pipe(
     Effect.flatMap(
@@ -265,42 +268,46 @@ const authorizeRequest = Effect.fn("EnvironmentRpc.authorize")(function* (
   }
 });
 
-export const requestInSession = Effect.fn("EnvironmentRpc.request")(function* <
-  TTag extends EnvironmentUnaryRpcTag,
->(session: RpcSession, tag: TTag, input: EnvironmentRpcInput<TTag>) {
-  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-  yield* Effect.annotateCurrentSpan({
-    "environment.id": supervisor.target.environmentId,
-    "rpc.method": tag,
-  });
-  const preparedBeforeVerification = yield* SubscriptionRef.get(supervisor.prepared);
-  yield* authorizeRequest(tag, input);
-  const observer = yield* EnvironmentRpcRequestObserver;
-  const method = session.client[tag] as (
+export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes: routineSpan })(
+  function* <TTag extends EnvironmentUnaryRpcTag>(
+    session: RpcSession,
+    tag: TTag,
     input: EnvironmentRpcInput<TTag>,
-  ) => Effect.Effect<EnvironmentRpcSuccess<TTag>, EnvironmentRpcFailure<TTag>>;
-  const completeObservation = yield* observer.observe({
-    environmentId: supervisor.target.environmentId,
-    environmentLabel: supervisor.target.label,
-    method: tag,
-  });
-  return yield* Effect.gen(function* () {
-    if (requiresClientAttestation(tag, input)) {
-      const current = yield* SubscriptionRef.get(supervisor.session);
-      const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-      if (
-        Option.getOrUndefined(current) !== session ||
-        Option.getOrUndefined(prepared) !== Option.getOrUndefined(preparedBeforeVerification)
-      ) {
-        return yield* new EnvironmentRpcUnavailableError({
-          environmentId: supervisor.target.environmentId,
-          message: "The connection changed during verification. Retry without losing your draft.",
-        });
+  ) {
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    yield* Effect.annotateCurrentSpan({
+      "environment.id": supervisor.target.environmentId,
+      "rpc.method": tag,
+    });
+    const preparedBeforeVerification = yield* SubscriptionRef.get(supervisor.prepared);
+    yield* authorizeRequest(tag, input);
+    const observer = yield* EnvironmentRpcRequestObserver;
+    const method = session.client[tag] as (
+      input: EnvironmentRpcInput<TTag>,
+    ) => Effect.Effect<EnvironmentRpcSuccess<TTag>, EnvironmentRpcFailure<TTag>>;
+    const completeObservation = yield* observer.observe({
+      environmentId: supervisor.target.environmentId,
+      environmentLabel: supervisor.target.label,
+      method: tag,
+    });
+    return yield* Effect.gen(function* () {
+      if (requiresClientAttestation(tag, input)) {
+        const current = yield* SubscriptionRef.get(supervisor.session);
+        const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+        if (
+          Option.getOrUndefined(current) !== session ||
+          Option.getOrUndefined(prepared) !== Option.getOrUndefined(preparedBeforeVerification)
+        ) {
+          return yield* new EnvironmentRpcUnavailableError({
+            environmentId: supervisor.target.environmentId,
+            message: "The connection changed during verification. Retry without losing your draft.",
+          });
+        }
       }
-    }
-    return yield* method(input);
-  }).pipe(Effect.ensuring(completeObservation));
-});
+      return yield* method(input);
+    }).pipe(Effect.ensuring(completeObservation));
+  },
+);
 
 // The session-bound request owns the existing EnvironmentRpc.request span.
 export const requestGuarded = Effect.fnUntraced(function* <TTag extends EnvironmentUnaryRpcTag>(
@@ -572,7 +579,7 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
   );
 }
 
-export function subscribeDynamic<TTag extends EnvironmentSubscriptionRpcTag>(
+function subscribeDynamic<TTag extends EnvironmentSubscriptionRpcTag>(
   tag: TTag,
   makeInput: (session: RpcSession) => Effect.Effect<EnvironmentRpcInput<TTag>>,
   options?: SubscriptionOptions<TTag>,

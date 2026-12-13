@@ -53,6 +53,7 @@ const fixture = Effect.gen(function* () {
   const session: RpcSession = {
     client,
     inboundFrames: Effect.succeed(0),
+    awaitingReply: Effect.succeed(false),
     initialConfig: Effect.die("unused"),
     subscribeServerConfig: () => Stream.empty,
     ready: Effect.void,

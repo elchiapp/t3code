@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs the same shell command electron-updater would, without blocking.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs the same shell command electron-updater would, without blocking.
 import * as NodeChildProcess from "node:child_process";
 
 import * as Context from "effect/Context";
@@ -8,9 +8,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import * as NodeEvents from "node:events";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - The installer is in the signed app bundle.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Resolve the bundle path before the desktop services start.
 import * as NodePath from "node:path";
 import * as Electron from "electron";
 import { AppImageUpdater, autoUpdater, DebUpdater } from "electron-updater";

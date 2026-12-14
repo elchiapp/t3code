@@ -50,7 +50,11 @@ import {
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
 import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
-import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -1405,10 +1409,67 @@ describe("sidebar status filter pills", () => {
       }),
       makeThreadFixture({
         environmentId: envId,
-        id: ThreadId.make("thread-done"),
+        id: ThreadId.make("thread-unread-done"),
         projectId: activeProject.id,
-        title: "Shipped PR",
+        title: "Unread finished PR",
         activeOrderKey: "d",
+        runtime: { ...runningRuntime, status: "completed", activeRunId: null },
+        latestRun: {
+          runId: "run-unread-done" as never,
+          status: "completed",
+          assistantMessageId: null,
+          requestedAt: "2026-01-01T00:00:00.000Z",
+          startedAt: "2026-01-01T00:00:00.000Z",
+          completedAt: "2026-01-01T00:05:00.000Z",
+        },
+        lastVisitedAt: "2026-01-01T00:01:00.000Z",
+      }),
+      makeThreadFixture({
+        environmentId: envId,
+        id: ThreadId.make("thread-woke-snoozed"),
+        projectId: activeProject.id,
+        title: "Woken snoozed PR",
+        activeOrderKey: "e",
+        runtime: { ...runningRuntime, status: "completed", activeRunId: null },
+        latestRun: {
+          runId: "run-woke-snoozed" as never,
+          status: "completed",
+          assistantMessageId: null,
+          requestedAt: "2026-01-01T00:00:00.000Z",
+          startedAt: "2026-01-01T00:00:00.000Z",
+          completedAt: "2026-01-01T00:02:00.000Z",
+        },
+        lastVisitedAt: "2026-01-01T00:03:00.000Z",
+        snoozedAt: "2026-01-01T00:04:00.000Z",
+        snoozedUntil: "2026-01-01T00:05:00.000Z",
+      }),
+      makeThreadFixture({
+        environmentId: envId,
+        id: ThreadId.make("thread-still-snoozed"),
+        projectId: activeProject.id,
+        title: "Still snoozed PR",
+        activeOrderKey: "f",
+        runtime: { ...runningRuntime, status: "completed", activeRunId: null },
+        lastVisitedAt: "2026-01-01T00:03:00.000Z",
+        snoozedAt: "2026-01-01T00:04:00.000Z",
+        snoozedUntil: "2099-01-01T00:00:00.000Z",
+      }),
+      makeThreadFixture({
+        environmentId: envId,
+        id: ThreadId.make("thread-read-done"),
+        projectId: activeProject.id,
+        title: "Already read PR",
+        activeOrderKey: "g",
+        runtime: { ...runningRuntime, status: "completed", activeRunId: null },
+        latestRun: {
+          runId: "run-read-done" as never,
+          status: "completed",
+          assistantMessageId: null,
+          requestedAt: "2026-01-01T00:00:00.000Z",
+          startedAt: "2026-01-01T00:00:00.000Z",
+          completedAt: "2026-01-01T00:05:00.000Z",
+        },
+        lastVisitedAt: "2026-01-01T00:06:00.000Z",
       }),
       makeThreadFixture({
         environmentId: envId,
@@ -1454,20 +1515,38 @@ describe("sidebar status filter pills", () => {
     const group = screen.getByRole("group", { name: "Filter threads by status" });
     const workingPill = group.getByRole("button", { name: "Working", exact: true });
     const needsInputPill = group.getByRole("button", { name: "Needs input", exact: true });
-    const donePill = group.getByRole("button", { name: "Done", exact: true });
+    const reviewPill = group.getByRole("button", { name: "Review", exact: true });
 
     await expect.element(workingPill).toHaveAttribute("aria-pressed", "false");
     await expect.element(needsInputPill).toHaveAttribute("aria-pressed", "false");
-    await expect.element(donePill).toHaveAttribute("aria-pressed", "false");
+    await expect.element(reviewPill).toHaveAttribute("aria-pressed", "false");
     expect(workingPill.element().getAttribute("data-selected")).toBeNull();
 
-    // Pills sit directly below the search box.
+    // Pills sit directly below the search box on a single horizontal row.
     const searchRect = screen
       .getByRole("combobox", { name: "Search threads" })
       .element()
       .getBoundingClientRect();
     const groupRect = group.element().getBoundingClientRect();
     expect(groupRect.top).toBeGreaterThanOrEqual(searchRect.bottom);
+    const workingRect = workingPill.element().getBoundingClientRect();
+    const needsInputRect = needsInputPill.element().getBoundingClientRect();
+    const reviewRect = reviewPill.element().getBoundingClientRect();
+    expect(Math.abs(needsInputRect.top - workingRect.top)).toBeLessThan(2);
+    expect(Math.abs(reviewRect.top - workingRect.top)).toBeLessThan(2);
+
+    // Review shows unread Done and woken-from-snooze threads, excluding read and still-snoozed threads.
+    await userEvent.click(reviewPill);
+    await expect.element(reviewPill).toHaveAttribute("aria-pressed", "true");
+    await expect.element(reviewPill).toHaveAttribute("data-selected", "true");
+    await expect.element(screen.getByText("Unread finished PR")).toBeVisible();
+    await expect.element(screen.getByText("Woken snoozed PR")).toBeVisible();
+    expect(screen.container.textContent).not.toContain("Already read PR");
+    expect(screen.container.textContent).not.toContain("Still snoozed PR");
+    expect(screen.container.textContent).not.toContain("Build release");
+    expect(screen.container.textContent).not.toContain("Approve migration");
+    expect(screen.container.querySelector('[data-testid="sidebar-settled-header"]')).toBeNull();
+    await userEvent.click(reviewPill);
 
     // Filter to Working: lifts working rows out of the Working shelf and hides others + Settled shelf.
     await userEvent.click(workingPill);
@@ -1475,7 +1554,9 @@ describe("sidebar status filter pills", () => {
     await expect.element(workingPill).toHaveAttribute("data-selected", "true");
     await expect.element(screen.getByText("Build release")).toBeVisible();
     expect(screen.container.textContent).not.toContain("Approve migration");
-    expect(screen.container.textContent).not.toContain("Shipped PR");
+    expect(screen.container.textContent).not.toContain("Unread finished PR");
+    expect(screen.container.textContent).not.toContain("Woken snoozed PR");
+    expect(screen.container.textContent).not.toContain("Already read PR");
     expect(screen.container.querySelector('[data-testid="sidebar-settled-header"]')).toBeNull();
 
     // Multi-select: add Needs input.
@@ -1483,23 +1564,29 @@ describe("sidebar status filter pills", () => {
     await expect.element(needsInputPill).toHaveAttribute("aria-pressed", "true");
     await expect.element(screen.getByText("Build release")).toBeVisible();
     await expect.element(screen.getByText("Approve migration")).toBeVisible();
-    expect(screen.container.textContent).not.toContain("Shipped PR");
+    expect(screen.container.textContent).not.toContain("Unread finished PR");
 
     // Composes with search.
     const searchInput = screen.getByRole("combobox", { name: "Search threads" });
-    await userEvent.type(searchInput, "Shipped");
+    await userEvent.type(searchInput, "Unread");
     await expect.element(screen.getByText("No threads found")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Clear thread search" }));
 
-    // Empty state when no threads match the selected filter.
+    // Empty state when no threads match the selected Review filter.
     vi.mocked(useQuietThreadShells).mockReturnValue(
-      threads.filter((t) => t.id !== ThreadId.make("thread-input")),
+      threads.filter(
+        (t) =>
+          t.id !== ThreadId.make("thread-unread-done") &&
+          t.id !== ThreadId.make("thread-woke-snoozed"),
+      ),
     );
     await userEvent.click(workingPill);
-    await expect.element(screen.getByText("No threads needing input")).toBeVisible();
+    await userEvent.click(needsInputPill);
+    await userEvent.click(reviewPill);
+    await expect.element(screen.getByText("No threads to review")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Clear filter", exact: true }));
-    await expect.element(needsInputPill).toHaveAttribute("aria-pressed", "false");
-    await expect.element(screen.getByText("Shipped PR")).toBeVisible();
+    await expect.element(reviewPill).toHaveAttribute("aria-pressed", "false");
+    await expect.element(screen.getByText("Already read PR")).toBeVisible();
   });
 
   it("allows manual drag sorting within a filtered Working view without disturbing hidden threads", async () => {
@@ -1571,6 +1658,7 @@ describe("sidebar status filter pills", () => {
     );
     vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
     vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set([envId]));
     vi.mocked(readEnvironmentScope).mockReturnValue(true);
     vi.mocked(useOrchestrationCommand).mockReturnValue(command);
     vi.mocked(useHandleNewThread).mockReturnValue({
@@ -1589,6 +1677,7 @@ describe("sidebar status filter pills", () => {
       vi.mocked(useServerConfigs).mockReset();
       vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
       vi.mocked(useEnvironmentScope).mockReset();
+      vi.mocked(useEnvironmentsWithScope).mockReset();
       vi.mocked(readEnvironmentScope).mockReset();
       vi.mocked(useOrchestrationCommand).mockReset();
     });
@@ -1607,11 +1696,9 @@ describe("sidebar status filter pills", () => {
 
     const row2 = screen.container.querySelector<HTMLElement>('[data-thread-item="local:work-2"]')!;
     const row3 = screen.container.querySelector<HTMLElement>('[data-thread-item="local:work-3"]')!;
-    const rect2 = row2.getBoundingClientRect();
     const rect3 = row3.getBoundingClientRect();
     const startX = rect3.left + rect3.width / 2;
     const startY = rect3.top + rect3.height / 2;
-    const targetY = rect2.top + rect2.height / 2;
 
     await act(() => {
       row3.dispatchEvent(
@@ -1640,6 +1727,9 @@ describe("sidebar status filter pills", () => {
         }),
       );
     });
+    await expect.poll(() => row3.style.transform).toContain("translate3d");
+    const rect2DuringDrag = row2.getBoundingClientRect();
+    const dropY = rect2DuringDrag.top + rect2DuringDrag.height / 2;
     await act(() => {
       document.dispatchEvent(
         new PointerEvent("pointermove", {
@@ -1649,10 +1739,11 @@ describe("sidebar status filter pills", () => {
           pointerId: 1,
           buttons: 1,
           clientX: startX,
-          clientY: targetY,
+          clientY: dropY,
         }),
       );
     });
+    await expect.poll(() => row2.style.transform).toContain("translate3d");
     await act(() => {
       document.dispatchEvent(
         new PointerEvent("pointerup", {
@@ -1662,7 +1753,7 @@ describe("sidebar status filter pills", () => {
           pointerId: 1,
           buttons: 0,
           clientX: startX,
-          clientY: targetY,
+          clientY: dropY,
         }),
       );
     });

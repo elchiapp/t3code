@@ -577,6 +577,7 @@ function useSidebarThreads(input: {
         ),
       },
       statusFilters,
+      { now: partition.snoozeNow },
     );
   const pinnedThreads = hasStatusFilters
     ? unfilteredPinnedThreads.filter(matchesStatus)
@@ -1228,7 +1229,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
   });
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
-  const threads = useQuietThreadShells(isSearchingThreads);
+  const threads = useQuietThreadShells(isSearchingThreads || hasStatusFilters);
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -3731,7 +3732,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         ? gt`No working threads`
                         : statusFilters[0] === "needs_input"
                           ? gt`No threads needing input`
-                          : gt`No done threads`
+                          : gt`No threads to review`
                       : gt`No matching threads`}
                   </span>
                   <div className="flex flex-wrap items-center justify-center gap-1.5">

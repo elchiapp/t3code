@@ -93,12 +93,18 @@ describe("parsePersistedState", () => {
     });
   });
 
-  it("sanitizes and orders persisted sidebar status filters", () => {
+  it("sanitizes, migrates legacy done, and orders persisted sidebar status filters", () => {
     const parsed = parsePersistedState({
-      sidebarStatusFilters: ["done", "bogus" as never, "working", "done"],
+      sidebarStatusFilters: [
+        "done" as never,
+        "bogus" as never,
+        "working",
+        "review",
+        "done" as never,
+      ],
     });
 
-    expect(parsed.sidebarStatusFilters).toEqual(["working", "done"]);
+    expect(parsed.sidebarStatusFilters).toEqual(["working", "review"]);
   });
 });
 

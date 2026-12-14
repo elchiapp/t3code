@@ -1135,7 +1135,7 @@ describe("sidebar status filter classification and filtered manual sorting", () 
     lastVisitedAt: undefined,
   };
 
-  it("partitions every active thread state into working, needs_input, or done", () => {
+  it("partitions active threads into working, needs_input, review (unread done or woke snoozed), or null", () => {
     const runningRuntime = {
       status: "running" as const,
       activeRunId: RunId.make("run-1"),
@@ -1256,8 +1256,8 @@ describe("sidebar status filter classification and filtered manual sorting", () 
         },
         lastVisitedAt: "2026-03-09T10:06:00.000Z",
       }),
-      "already-opened failed run settles to done",
-    ).toBe("done");
+      "already-opened failed run is not review",
+    ).toBeNull();
 
     expect(
       resolveSidebarStatusFilterBucket({
@@ -1265,25 +1265,121 @@ describe("sidebar status filter classification and filtered manual sorting", () 
         latestRun: makeLatestRun({ completedAt: "2026-03-09T10:05:00.000Z" }),
         lastVisitedAt: "2026-03-09T10:00:00.000Z",
       }),
-      "unseen completion",
-    ).toBe("done");
+      "unseen completion belongs in review",
+    ).toBe("review");
     expect(
       resolveSidebarStatusFilterBucket({
         ...baseThread,
         latestRun: makeLatestRun({ completedAt: "2026-03-09T10:05:00.000Z" }),
         lastVisitedAt: "2026-03-09T10:06:00.000Z",
       }),
-      "already-read completed thread stays in done",
-    ).toBe("done");
+      "already-read completed thread is excluded from review",
+    ).toBeNull();
+    expect(
+      resolveSidebarStatusFilterBucket({
+        ...baseThread,
+        latestRun: {
+          ...makeLatestRun({ completedAt: "2026-03-09T10:05:00.000Z" }),
+          status: "interrupted",
+        },
+        lastVisitedAt: "2026-03-09T10:00:00.000Z",
+      }),
+      "interrupted run is excluded from review",
+    ).toBeNull();
+    expect(
+      resolveSidebarStatusFilterBucket(baseThread),
+      "idle thread without runs is excluded from review",
+    ).toBeNull();
+
+    const now = "2026-03-09T11:00:00.000Z";
+    expect(
+      resolveSidebarStatusFilterBucket(
+        {
+          ...baseThread,
+          latestRun: makeLatestRun({ completedAt: "2026-03-09T09:50:00.000Z" }),
+          lastVisitedAt: "2026-03-09T10:00:00.000Z",
+          snoozedAt: "2026-03-09T10:05:00.000Z",
+          snoozedUntil: "2026-03-09T10:30:00.000Z",
+        },
+        { now },
+      ),
+      "already-read thread that woke from snooze belongs in review",
+    ).toBe("review");
+    expect(
+      resolveSidebarStatusFilterBucket(
+        {
+          ...baseThread,
+          lastVisitedAt: null,
+          snoozedAt: "2026-03-09T10:05:00.000Z",
+          snoozedUntil: "2026-03-09T10:30:00.000Z",
+        },
+        { now },
+      ),
+      "never-visited thread that woke from snooze belongs in review",
+    ).toBe("review");
+    expect(
+      resolveSidebarStatusFilterBucket(
+        {
+          ...baseThread,
+          lastVisitedAt: "2026-03-09T10:35:00.000Z",
+          snoozedAt: "2026-03-09T10:05:00.000Z",
+          snoozedUntil: "2026-03-09T10:30:00.000Z",
+        },
+        { now },
+      ),
+      "woke thread already visited after wake leaves review",
+    ).toBeNull();
+    expect(
+      resolveSidebarStatusFilterBucket(
+        {
+          ...baseThread,
+          lastVisitedAt: "2026-03-09T10:00:00.000Z",
+          snoozedAt: "2026-03-09T10:05:00.000Z",
+          snoozedUntil: "2026-03-09T12:00:00.000Z",
+        },
+        { now },
+      ),
+      "still-snoozed thread is excluded from review until it wakes",
+    ).toBeNull();
+    expect(
+      resolveSidebarStatusFilterBucket(
+        {
+          ...baseThread,
+          lastVisitedAt: "2026-03-09T10:00:00.000Z",
+          snoozedAt: "2026-03-09T10:05:00.000Z",
+          snoozedUntil: "2026-03-09T10:30:00.000Z",
+          settledOverride: "settled",
+        },
+        { now },
+      ),
+      "settled woke thread is excluded from review",
+    ).toBeNull();
   });
 
   it("toggles multi-select status filters in canonical order", () => {
-    expect(toggleSidebarStatusFilter([], "done")).toEqual(["done"]);
-    expect(toggleSidebarStatusFilter(["done"], "working")).toEqual(["working", "done"]);
-    expect(toggleSidebarStatusFilter(["working", "done"], "done")).toEqual(["working"]);
+    const unreadDoneThread: SidebarStatusFilterInput = {
+      ...baseThread,
+      latestRun: makeLatestRun({ completedAt: "2026-03-09T10:05:00.000Z" }),
+      lastVisitedAt: "2026-03-09T10:00:00.000Z",
+    };
+    const wokeSnoozedThread: SidebarStatusFilterInput = {
+      ...baseThread,
+      lastVisitedAt: "2026-03-09T10:00:00.000Z",
+      snoozedAt: "2026-03-09T10:05:00.000Z",
+      snoozedUntil: "2026-03-09T10:30:00.000Z",
+    };
+    expect(toggleSidebarStatusFilter([], "review")).toEqual(["review"]);
+    expect(toggleSidebarStatusFilter(["review"], "working")).toEqual(["working", "review"]);
+    expect(toggleSidebarStatusFilter(["working", "review"], "review")).toEqual(["working"]);
     expect(matchesSidebarStatusFilters(baseThread, [])).toBe(true);
-    expect(matchesSidebarStatusFilters(baseThread, ["working"])).toBe(false);
-    expect(matchesSidebarStatusFilters(baseThread, ["working", "done"])).toBe(true);
+    expect(matchesSidebarStatusFilters(baseThread, ["review"])).toBe(false);
+    expect(matchesSidebarStatusFilters(unreadDoneThread, ["working"])).toBe(false);
+    expect(matchesSidebarStatusFilters(unreadDoneThread, ["working", "review"])).toBe(true);
+    expect(
+      matchesSidebarStatusFilters(wokeSnoozedThread, ["review"], {
+        now: "2026-03-09T11:00:00.000Z",
+      }),
+    ).toBe(true);
   });
 
   it("reorders inside a filtered view without disturbing hidden threads' keys", () => {

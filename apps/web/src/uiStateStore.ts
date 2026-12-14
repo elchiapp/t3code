@@ -18,11 +18,11 @@ const LEGACY_PERSISTED_STATE_KEYS = [
   "codething:renderer-state:v1",
 ] as const;
 
-export const SIDEBAR_STATUS_FILTERS = ["working", "needs_input", "done"] as const;
+export const SIDEBAR_STATUS_FILTERS = ["working", "needs_input", "review"] as const;
 export type SidebarStatusFilter = (typeof SIDEBAR_STATUS_FILTERS)[number];
 
 function isSidebarStatusFilter(value: unknown): value is SidebarStatusFilter {
-  return value === "working" || value === "needs_input" || value === "done";
+  return value === "working" || value === "needs_input" || value === "review";
 }
 
 function sanitizeSidebarStatusFilters(value: unknown): SidebarStatusFilter[] {
@@ -31,7 +31,9 @@ function sanitizeSidebarStatusFilters(value: unknown): SidebarStatusFilter[] {
   }
   const selected = new Set<SidebarStatusFilter>();
   for (const entry of value) {
-    if (isSidebarStatusFilter(entry)) {
+    if (entry === "done") {
+      selected.add("review");
+    } else if (isSidebarStatusFilter(entry)) {
       selected.add(entry);
     }
   }

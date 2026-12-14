@@ -22,7 +22,7 @@ const FILTER_STYLES: Record<
     selectedClassName:
       "border-amber-500/35 bg-amber-500/12 text-amber-800 hover:bg-amber-500/18 dark:border-amber-400/35 dark:bg-amber-400/14 dark:text-amber-300 dark:hover:bg-amber-400/20",
   },
-  done: {
+  review: {
     dotClassName: "bg-emerald-500 dark:bg-emerald-400",
     selectedClassName:
       "border-emerald-500/35 bg-emerald-500/12 text-emerald-800 hover:bg-emerald-500/18 dark:border-emerald-400/35 dark:bg-emerald-400/14 dark:text-emerald-300 dark:hover:bg-emerald-400/20",
@@ -40,7 +40,7 @@ export function SidebarStatusFilterBar({
   const labels: Record<SidebarStatusFilter, string> = {
     working: gt({ context: "sidebar status filter" })`Working`,
     needs_input: gt({ context: "sidebar status filter" })`Needs input`,
-    done: gt({ context: "sidebar status filter" })`Done`,
+    review: gt({ context: "sidebar status filter" })`Review`,
   };
 
   return (
@@ -48,7 +48,7 @@ export function SidebarStatusFilterBar({
       role="group"
       aria-label={gt`Filter threads by status`}
       data-testid="sidebar-status-filters"
-      className="mt-1.5 flex flex-wrap items-center gap-1.5"
+      className="mt-1.5 flex flex-wrap items-center gap-1"
     >
       {SIDEBAR_STATUS_FILTERS.map((filter) => {
         const isSelected = selectedFilters.includes(filter);
@@ -62,7 +62,7 @@ export function SidebarStatusFilterBar({
             data-selected={isSelected ? "true" : undefined}
             onClick={() => onToggleFilter(filter)}
             className={cn(
-              "inline-flex h-6 shrink-0 cursor-pointer select-none items-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-2xs font-medium leading-none transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70",
+              "inline-flex h-6 shrink-0 cursor-pointer select-none items-center gap-1 whitespace-nowrap rounded-full border px-1.5 text-2xs font-medium leading-none transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring/70",
               isSelected ? styles.selectedClassName : UNSELECTED_PILL_CLASS_NAME,
             )}
           >

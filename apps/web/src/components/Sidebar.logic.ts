@@ -38,6 +38,7 @@ import type { AsyncResult } from "effect/reactivity";
 import {
   effectiveSnoozed,
   hasUnseenRunFailure,
+  threadWokeAt,
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -1270,7 +1271,24 @@ export function reduceSidebarProjectScopeMenuState(
 
 export { SIDEBAR_STATUS_FILTERS, type SidebarStatusFilter };
 
-export type SidebarStatusFilterInput = ThreadStatusInput & ThreadListStatusInput;
+export type SidebarStatusFilterInput = ThreadStatusInput &
+  ThreadListStatusInput &
+  Pick<
+    ThreadSnoozeShell,
+    "source" | "snoozedAt" | "snoozedUntil" | "pendingUserInputAt" | "latestUserMessageAt"
+  > & {
+    readonly settledOverride?: SidebarThreadSummary["settledOverride"] | undefined;
+  };
+
+function hasUnseenSnoozeWake(thread: SidebarStatusFilterInput, now: string | undefined): boolean {
+  if (now === undefined || thread.settledOverride === "settled") return false;
+  const wokeAt = threadWokeAt(thread, { now });
+  if (wokeAt === null) return false;
+  const wokeAtMs = Date.parse(wokeAt);
+  if (Number.isNaN(wokeAtMs)) return false;
+  const lastVisitedAtMs = thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NaN;
+  return Number.isNaN(lastVisitedAtMs) || lastVisitedAtMs < wokeAtMs;
+}
 
 export function toggleSidebarStatusFilter(
   current: readonly SidebarStatusFilter[],
@@ -1283,7 +1301,8 @@ export function toggleSidebarStatusFilter(
 
 export function resolveSidebarStatusFilterBucket(
   thread: SidebarStatusFilterInput,
-): SidebarStatusFilter {
+  options?: { readonly now?: string },
+): SidebarStatusFilter | null {
   const status = resolveThreadListRowStatus(thread);
   if (
     status === "approval" ||
@@ -1320,15 +1339,17 @@ export function resolveSidebarStatusFilterBucket(
   if (hasPlanReadyPrompt) {
     return "needs_input";
   }
-  return "done";
+  return hasUnseenCompletion(thread) || hasUnseenSnoozeWake(thread, options?.now) ? "review" : null;
 }
 
 export function matchesSidebarStatusFilters(
   thread: SidebarStatusFilterInput,
   filters: readonly SidebarStatusFilter[],
+  options?: { readonly now?: string },
 ): boolean {
   if (filters.length === 0) return true;
-  return filters.includes(resolveSidebarStatusFilterBucket(thread));
+  const bucket = resolveSidebarStatusFilterBucket(thread, options);
+  return bucket !== null && filters.includes(bucket);
 }
 
 export function resolveWorkingStartedAt(

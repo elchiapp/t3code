@@ -20,6 +20,7 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "~/state/environments";
+import { defaultThreadHost } from "../lib/defaultThreadHost";
 import { projectEnvironment } from "~/state/projects";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
 
@@ -51,8 +52,18 @@ export function createScratchProjectActions(input: {
     return availableScratchWorkspaceRoot(environment?.connection.phase, environment?.serverConfig);
   };
 
-  // The primary (local) environment wins; `fallback` only applies when it offers no scratch root.
+  // A missing or disconnected build preference leaves normal local-first routing intact.
   const scratchEnvironmentId = (fallback: EnvironmentId | null): EnvironmentId | null => {
+    const preferred = defaultThreadHost();
+    if (preferred) {
+      for (const entry of input.environments()) {
+        if (
+          entry.environmentId === preferred &&
+          availableScratchWorkspaceRoot(entry.connection.phase, entry.serverConfig) !== null
+        )
+          return entry.environmentId;
+      }
+    }
     const primary = input.primaryEnvironmentId();
     if (primary !== null && scratchWorkspaceRootFor(primary) !== null) return primary;
     if (fallback !== null && scratchWorkspaceRootFor(fallback) !== null) return fallback;
@@ -84,7 +95,9 @@ export function createScratchProjectActions(input: {
     const project = await openScratchProject(environmentId);
     if (project) {
       await input
-        .handleNewThread(scopeProjectRef(project.environmentId, project.id))
+        .handleNewThread(scopeProjectRef(project.environmentId, project.id), {
+          explicitEnvironment: true,
+        })
         .catch((error: unknown) =>
           reportScratchFailure(m(msg("Could not start without a project")), error),
         );

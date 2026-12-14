@@ -19,9 +19,11 @@ import {
   type DraftThreadState,
   useComposerDraftStore,
 } from "../composerDraftStore";
+import { defaultThreadHost } from "../lib/defaultThreadHost";
 import { newDraftId, newThreadId } from "../lib/utils";
 import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
 import {
+  defaultThreadProject,
   deriveLogicalProjectKeyFromSettings,
   getProjectOrderKey,
   resolveGroupDefaultProject,
@@ -105,8 +107,10 @@ export function createNewThreadHandler(router: AnyRouter) {
   };
 
   return (
-    projectRef: ScopedProjectRef,
+    requestedProjectRef: ScopedProjectRef,
     options?: {
+      /** The operation already picked its destination, for example after cloning. */
+      explicitEnvironment?: boolean;
       branch?: string | null;
       worktreePath?: string | null;
       envMode?: DraftThreadEnvMode;
@@ -125,6 +129,34 @@ export function createNewThreadHandler(router: AnyRouter) {
     const projectGroupingSettings = selectProjectGroupingSettings(getClientSettings());
     // Read at call time; status pushes replace the config map and would recreate every sidebar handler.
     const environmentServerConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
+    const requested = projects.find(
+      (candidate) =>
+        candidate.id === requestedProjectRef.projectId &&
+        candidate.environmentId === requestedProjectRef.environmentId,
+    );
+    const preferred = defaultThreadHost();
+    const anchored =
+      options?.explicitEnvironment ||
+      options?.group ||
+      options?.prompt !== undefined ||
+      options?.worktreePath !== undefined ||
+      options?.branch !== undefined ||
+      options?.envMode !== undefined ||
+      options?.startFromOrigin !== undefined;
+    const project =
+      requested && preferred && !anchored
+        ? defaultThreadProject(
+            requested,
+            projects,
+            projectGroupingSettings,
+            preferred,
+            appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom),
+          )
+        : requested;
+    const projectRef =
+      project && project !== requested
+        ? scopeProjectRef(project.environmentId, project.id)
+        : requestedProjectRef;
     const targetServerSettings =
       environmentServerConfigs.get(projectRef.environmentId)?.settings ?? DEFAULT_SERVER_SETTINGS;
     const {
@@ -171,11 +203,6 @@ export function createNewThreadHandler(router: AnyRouter) {
       carrySourceShell?.interactionMode ??
       carrySourceDraft?.interactionMode ??
       null;
-    const project = projects.find(
-      (candidate) =>
-        candidate.id === projectRef.projectId &&
-        candidate.environmentId === projectRef.environmentId,
-    );
     const projectSettings = resolveProjectSettings(
       targetServerSettings,
       project?.id ?? null,

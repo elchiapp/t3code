@@ -6,6 +6,7 @@ import type { EnvironmentProject } from "./models.ts";
 import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import {
   buildProjectGroups,
+  defaultThreadProject,
   derivePhysicalProjectKey,
   resolveGroupDefaultProject,
   resolveScratchProjectScopeKey,
@@ -107,6 +108,46 @@ function settings(
     sidebarProjectGroupingOverrides: overrides,
   };
 }
+
+describe("defaultThreadProject", () => {
+  const cloudId = EnvironmentId.make("cloud");
+  const local = makeProject("local", "/local/repo");
+  const cloud = makeProject("cloud", "/remote/repo", { environmentId: cloudId });
+  it("uses a connected open checkout and respects separate project groups", () => {
+    const copies = [local, cloud];
+    expect(defaultThreadProject(local, copies, settings("repository"), cloudId, [cloudId])).toBe(
+      cloud,
+    );
+    expect(defaultThreadProject(local, copies, settings("repository"), cloudId, [])).toBe(local);
+    expect(defaultThreadProject(local, copies, settings("separate"), cloudId, [cloudId])).toBe(
+      local,
+    );
+    expect(defaultThreadProject(local, copies, settings("repository"), undefined, [cloudId])).toBe(
+      local,
+    );
+    expect(
+      defaultThreadProject(
+        local,
+        [{ ...cloud, archivedAt: "2026-01-01T00:00:00Z" }],
+        settings("repository"),
+        cloudId,
+        [cloudId],
+      ),
+    ).toBe(local);
+  });
+
+  it("matches scratch homes but never unrelated folders with the same name", () => {
+    const a = { ...local, title: "Same", repositoryIdentity: null };
+    const b = { ...cloud, title: "Same", repositoryIdentity: null };
+    expect(defaultThreadProject(a, [b], settings("repository"), cloudId, [cloudId])).toBe(a);
+    const scratch = { ...b, isScratch: true as const };
+    expect(
+      defaultThreadProject({ ...a, isScratch: true }, [scratch], settings("repository"), cloudId, [
+        cloudId,
+      ]),
+    ).toBe(scratch);
+  });
+});
 
 describe("buildProjectGroups", () => {
   it.each(["repository"] as const)(

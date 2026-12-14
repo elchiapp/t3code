@@ -156,7 +156,10 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       const providers =
         appAtomRegistry
           .get(environmentPresentations.providersByEnvironmentAtom)
-          .get(project.environmentId) ?? [];
+          .get(
+            useComposerDraftStore.getState().getDraftSession(opened.draftId)?.environmentId ??
+              project.environmentId,
+          ) ?? [];
       const resolved = resolvePromptLinkModelSelection(providers, {
         provider: link.provider,
         model: link.model,

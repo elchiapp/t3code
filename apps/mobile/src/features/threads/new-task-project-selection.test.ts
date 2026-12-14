@@ -1,5 +1,5 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { type HomeProjectScope } from "../home/homeThreadList";
@@ -60,6 +60,59 @@ function makeScope(projects: ReadonlyArray<EnvironmentProject>): HomeProjectScop
   };
 }
 
+describe("deployment thread host", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("prefers a connected copy for picker and new from current project", () => {
+    const first = makeProject("a", "one", { repositoryKey: "example.org/org/repo" });
+    const other = makeProject("b", "two", { repositoryKey: "example.org/org/repo" });
+    const projects = [first, other];
+    const connectedIds = [first.environmentId, other.environmentId];
+    vi.stubEnv("EXPO_PUBLIC_T3_DEFAULT_THREAD_ENVIRONMENT_ID", other.environmentId);
+    expect(
+      getProjectScopeSelectionTarget(
+        makeScope(projects),
+        first.environmentId,
+        new Set(connectedIds),
+      ),
+    ).toBe(other);
+    const result = newTaskDestination({
+      projects,
+      requestId: "request",
+      useLastProject: true,
+      currentProject: { environmentId: first.environmentId, projectId: first.id },
+      lastProject: undefined,
+      filteredProject: undefined,
+      routing: {
+        settings: { sidebarProjectGroupingMode: "repository", sidebarProjectGroupingOverrides: {} },
+        connectedIds,
+      },
+    });
+    expect(result.draft).toMatchObject({ environmentId: other.environmentId, projectId: other.id });
+  });
+
+  it("chooses scratch on the preferred host only when ready", () => {
+    const mac = EnvironmentId.make("mac");
+    const cloud = EnvironmentId.make("cloud");
+    vi.stubEnv("EXPO_PUBLIC_T3_DEFAULT_THREAD_ENVIRONMENT_ID", cloud);
+    const pick = (state: "connected" | "offline") =>
+      resolveNewTaskScratchOption({
+        environments: [
+          { environmentId: mac, connectionState: "connected" },
+          { environmentId: cloud, connectionState: state },
+        ],
+        serverConfigs: new Map([
+          [mac, { scratchWorkspaceRoot: "/a" }],
+          [cloud, { scratchWorkspaceRoot: "/b" }],
+        ]),
+        selectedEnvironmentId: mac,
+      });
+    expect(pick("connected")?.environmentId).toBe(cloud);
+    expect(pick("offline")?.environmentId).toBe(mac);
+  });
+});
 describe("getProjectScopeSelectionTarget", () => {
   it("prefers a connected copy of a project that spans environments", () => {
     const mac = makeProject("t3code", "mac");

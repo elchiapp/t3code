@@ -1,3 +1,4 @@
+import { defaultThreadHost } from "../threads/default-thread-host";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -70,7 +71,9 @@ export function promptLinkScratchEnvironmentId<Id extends string>(
   environmentIdsMostRecentFirst: ReadonlyArray<Id>,
   scratchEnvironmentIds: ReadonlyArray<Id>,
 ): Id | null {
+  const preferred = defaultThreadHost();
   return (
+    scratchEnvironmentIds.find((id) => id === preferred) ??
     environmentIdsMostRecentFirst.find((id) => scratchEnvironmentIds.includes(id)) ??
     scratchEnvironmentIds[0] ??
     null

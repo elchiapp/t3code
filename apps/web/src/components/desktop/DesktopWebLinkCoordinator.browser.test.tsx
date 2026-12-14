@@ -32,6 +32,7 @@ vi.mock(import("@tanstack/react-router"), async (original) => ({
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   usePrimaryEnvironmentId: () => "local" as EnvironmentId,
+  useEnvironmentHttpBaseUrl: () => "http://localhost:3773",
   usePrimaryEnvironment: (() =>
     state.localEnvironmentDisabled
       ? null
@@ -71,7 +72,7 @@ vi.mock(import("../../state/entities"), async (original) => ({
 vi.mock(import("../../hooks/useScratchProject"), async (original) => ({
   ...(await original()),
   useScratchProject: (() => ({
-    scratchEnvironmentId: () => "local",
+    scratchEnvironmentId: () => import.meta.env.VITE_T3_DEFAULT_THREAD_ENVIRONMENT_ID ?? "local",
     scratchWorkspaceRootFor: () => "/scratch",
     openScratchProject: state.openScratchProject,
   })) as never,
@@ -243,6 +244,20 @@ it.each([["github.com", "pull/9339/commits"]])(
     expect(state.openLink).not.toHaveBeenCalled();
   },
 );
+
+it("keeps local files on the desktop while new ordinary web links use the preferred host", async () => {
+  setup();
+  vi.stubEnv("VITE_T3_DEFAULT_THREAD_ENVIRONMENT_ID", "cloud");
+  try {
+    state.routeParams = { environmentId: "vps", threadId: "remote-thread" };
+    await using _coordinator = await mount("file:///example.html", "https://example.com/docs");
+    await vi.waitFor(() => expect(state.openScratchProject).toHaveBeenCalledTimes(2));
+    expect(state.openScratchProject).toHaveBeenNthCalledWith(1, "local", expect.any(String));
+    expect(state.openScratchProject).toHaveBeenNthCalledWith(2, "cloud", expect.any(String));
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 it("starts a webpage's browser thread on the backend of the thread on screen", async () => {
   setup();

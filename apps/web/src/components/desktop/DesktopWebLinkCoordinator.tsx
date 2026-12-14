@@ -23,6 +23,7 @@ import { connectPairing } from "../../connection/onboarding";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
+import { defaultThreadHost } from "../../lib/defaultThreadHost";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useOpenChangeRequestLink } from "../../lib/openPullRequestLink";
@@ -155,17 +156,25 @@ export function DesktopWebLinkCoordinator() {
     url: string,
     activeEnvironmentId: EnvironmentId | null,
   ): Promise<ScopedThreadRef | null> => {
-    const environmentId =
+    const active =
       activeEnvironmentId !== null && scratchWorkspaceRootFor(activeEnvironmentId) !== null
         ? activeEnvironmentId
-        : scratchEnvironmentId(primaryEnvironment?.environmentId ?? null);
+        : null;
+    // Local file URLs must never follow the default for ordinary links.
+    const environmentId = url.startsWith("file:")
+      ? active
+      : !defaultThreadHost() && active !== null
+        ? active
+        : scratchEnvironmentId(active ?? primaryEnvironment?.environmentId ?? null);
     if (environmentId === null) {
       reportFailure(url);
       return null;
     }
     const project = await openScratchProject(environmentId, gt`Could not open the link`);
     if (!project) return null;
-    const opened = await openThread(scopeProjectRef(project.environmentId, project.id));
+    const opened = await openThread(scopeProjectRef(project.environmentId, project.id), {
+      explicitEnvironment: true,
+    });
     if (!opened) {
       reportFailure(url);
       return null;

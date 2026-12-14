@@ -1,4 +1,5 @@
 import { m } from "../i18n/messages";
+import { defaultThreadHost } from "../lib/defaultThreadHost";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
@@ -1614,6 +1615,7 @@ export default function ChatView(props: ChatViewProps) {
     !envLocked &&
     canAutoBalanceEnvironments &&
     loadBalancingSettings.loadBalancingEnabled &&
+    (!defaultThreadHost() || draftThread?.environmentSelection === "auto") &&
     draftThread?.environmentSelection !== "manual" &&
     (!composerHasAttachments || Boolean(draftThread?.loadBalancedEnvironmentId)) &&
     (!draftThread?.branch || draftThread.environmentSelection === "auto") &&

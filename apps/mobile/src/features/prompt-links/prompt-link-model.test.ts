@@ -1,11 +1,24 @@
 import { parseNewThreadLink } from "@t3tools/client-runtime/prompt-links";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   linkedThreadDraftAction,
+  promptLinkScratchEnvironmentId,
   promptLinkSearchFromParams,
   stepPendingPromptLink,
 } from "./prompt-link-model";
+
+describe("promptLinkScratchEnvironmentId", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+  it("checks the preferred scratch host before recency and ignores missing hosts", () => {
+    vi.stubEnv("EXPO_PUBLIC_T3_DEFAULT_THREAD_ENVIRONMENT_ID", "cloud");
+    expect(promptLinkScratchEnvironmentId(["mac"], ["mac", "cloud"])).toBe("cloud");
+    expect(promptLinkScratchEnvironmentId(["mac"], ["mac"])).toBe("mac");
+    expect(promptLinkScratchEnvironmentId(["mac"], [])).toBeNull();
+  });
+});
 
 describe("promptLinkSearchFromParams", () => {
   it("round-trips decoded route params into the shared parser", () => {

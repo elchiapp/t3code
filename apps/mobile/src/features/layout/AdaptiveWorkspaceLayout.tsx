@@ -659,6 +659,13 @@ function AdaptiveWorkspaceLayoutContent(
         .map((environment) => environment.environmentId),
     );
     const destination = newTaskDestination({
+      routing: {
+        settings: {
+          sidebarProjectGroupingMode: projectGroupingMode,
+          sidebarProjectGroupingOverrides: {},
+        },
+        connectedIds: [...connectedEnvironmentIds],
+      },
       projects,
       requestId: uuidv4(),
       useLastProject: saved?.useLastProjectForNewThreads,

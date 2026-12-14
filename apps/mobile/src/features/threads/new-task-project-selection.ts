@@ -1,6 +1,8 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
 import {
+  defaultThreadProject,
+  type ProjectGroupingSettings,
   isPickableProjectMember,
   isRepositoryRootProject,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -8,6 +10,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { repositoryGroupingKeyOf, type EnvironmentId, type ServerConfig } from "@t3tools/contracts";
 import { fileBasename, foldLatinDiacritics } from "@t3tools/shared/path";
 
+import { defaultThreadHost } from "./default-thread-host";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import type { HomeProjectScope } from "../home/homeThreadList";
 
@@ -26,6 +29,19 @@ function selectOpenProjectScopeMember(
   lastProject?: ProjectRef,
 ): EnvironmentProject | undefined {
   const open = scope.projects.filter(isPickableProjectMember);
+  const preferred = defaultThreadHost();
+  const target =
+    preferred &&
+    open.find(
+      (project) =>
+        project.environmentId === preferred && connectedEnvironmentIds.has(project.environmentId),
+    );
+  if (target)
+    return (
+      open.find(
+        (project) => project.environmentId === preferred && isRepositoryRootProject(project),
+      ) ?? target
+    );
   const remembered =
     lastProject &&
     open.find(
@@ -100,7 +116,9 @@ export function resolveNewTaskScratchOption(input: {
       ) !== null,
   );
   const candidates = ready.length > 0 ? ready : offering;
+  const preferred = defaultThreadHost();
   const environment =
+    ready.find((candidate) => candidate.environmentId === preferred) ??
     candidates.find((candidate) => candidate.environmentId === input.selectedEnvironmentId) ??
     candidates[0];
   return environment ? { environmentId: environment.environmentId, ready: ready.length > 0 } : null;
@@ -244,6 +262,10 @@ export function newTaskListEnvironmentId(
 export function newTaskDestination(options: {
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly requestId: string;
+  readonly routing?: {
+    readonly settings: ProjectGroupingSettings;
+    readonly connectedIds: ReadonlyArray<EnvironmentId>;
+  };
   readonly useLastProject: boolean | undefined;
   readonly currentProject: ProjectRef | undefined;
   readonly filteredProject: ProjectRef | undefined;
@@ -256,12 +278,22 @@ export function newTaskDestination(options: {
     );
   // A remembered project that was archived since opens the picker; the current one still wins.
   const last = find(options.lastProject);
-  const project =
+  const source =
     options.useLastProject === false
       ? undefined
       : (find(options.currentProject) ??
         find(options.filteredProject) ??
         (last?.archivedAt == null ? last : undefined));
+  const project =
+    source && options.routing
+      ? defaultThreadProject(
+          source,
+          options.projects,
+          options.routing.settings,
+          defaultThreadHost(),
+          options.routing.connectedIds,
+        )
+      : source;
   return project
     ? {
         draft: {

@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createScratchProjectActions } from "./useScratchProject";
 
@@ -35,6 +35,17 @@ function actions(
 }
 
 describe("scratchEnvironmentId", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+  it("prefers a paired scratch host while available, then falls back to the primary", () => {
+    vi.stubEnv("VITE_T3_DEFAULT_THREAD_ENVIRONMENT_ID", remote);
+    expect(actions(local, "/local").scratchEnvironmentId(other)).toBe(remote);
+    expect(actions(local, "/local", null).scratchEnvironmentId(remote)).toBe(local);
+    vi.stubEnv("VITE_T3_DEFAULT_THREAD_ENVIRONMENT_ID", "unknown");
+    expect(actions(local, "/local").scratchEnvironmentId(null)).toBe(local);
+  });
+
   it("prefers the primary environment over the one on screen", () => {
     expect(actions(local, "/local/scratch").scratchEnvironmentId(remote)).toBe(local);
     expect(actions(local, "/local/scratch").scratchEnvironmentId(null)).toBe(local);

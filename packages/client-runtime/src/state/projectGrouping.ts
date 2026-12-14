@@ -236,6 +236,33 @@ export function resolveGroupDefaultProject<TProject extends EnvironmentProject>(
   );
 }
 
+/** Route only within an open project group. Matching names alone never authorize a switch. */
+export function defaultThreadProject(
+  project: EnvironmentProject,
+  projects: ReadonlyArray<EnvironmentProject>,
+  settings: ProjectGroupingSettings,
+  preferredId: string | undefined,
+  connectedIds: ReadonlyArray<EnvironmentId>,
+): EnvironmentProject {
+  if (
+    !preferredId ||
+    project.environmentId === preferredId ||
+    !isPickableProjectMember(project) ||
+    !connectedIds.some((id) => id === preferredId)
+  )
+    return project;
+  const groupOf = (entry: EnvironmentProject) =>
+    deriveLogicalProjectKeyFromSettings(entry, settings, { groupScratchProjects: true });
+  const key = groupOf(project);
+  const copies = projects.filter(
+    (entry) =>
+      entry.environmentId === preferredId &&
+      isPickableProjectMember(entry) &&
+      groupOf(entry) === key,
+  );
+  return selectGroupDefaultProject(copies) ?? project;
+}
+
 export function resolveScratchProjectScopeKey(
   key: string | null,
   projects: ReadonlyArray<

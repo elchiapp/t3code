@@ -622,8 +622,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         )
       );
     };
+    // Ordinary messages appear in the outbox first. The RPC verifies them before transmission.
+    const authorizeBeforeSubmit =
+      props.redirectsApproval ||
+      queuedEdit !== null ||
+      (!draftAtSend.text.trim() && draftAtSend.attachments.length === 0) ||
+      draftAtSend.text.trimStart().startsWith("/");
     if (
-      (props.connectionState === "connected" && !(await attestation.authorize())) ||
+      (authorizeBeforeSubmit &&
+        props.connectionState === "connected" &&
+        !(await attestation.authorize())) ||
       !stillSendable()
     ) {
       inFlightThreadIdsRef.current.delete(threadKey);

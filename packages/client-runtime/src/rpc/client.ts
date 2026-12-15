@@ -43,6 +43,8 @@ export class EnvironmentRpcUnavailableError extends Schema.TaggedError<Environme
     environmentId: Schema.String,
     message: Schema.String,
     i18nMessage: Schema.optionalKey(MarkedText),
+    /** A refused send must go back to the draft, even if the connection is still available. */
+    attestationDenied: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {}
 
@@ -252,12 +254,14 @@ const authorizeRequest = Effect.fn("EnvironmentRpc.authorize")(function* (
       catch: (error) =>
         new EnvironmentRpcUnavailableError({
           environmentId: supervisor.target.environmentId,
+          attestationDenied: true,
           message: error instanceof Error ? error.message : "Device verification is required.",
         }),
     });
     if (!authorization.allowed) {
       return yield* new EnvironmentRpcUnavailableError({
         environmentId: supervisor.target.environmentId,
+        attestationDenied: true,
         message: authorization.cancelled
           ? "Sending cancelled."
           : authorization.requiresOverride

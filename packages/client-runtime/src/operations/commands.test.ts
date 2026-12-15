@@ -147,7 +147,16 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
     target: TARGET,
     state: yield* SubscriptionRef.make(CONNECTED_STATE),
     session: yield* SubscriptionRef.make(Option.some(session)),
-    prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+    prepared: yield* SubscriptionRef.make(
+      Option.some<PreparedConnection>({
+        environmentId: TARGET.environmentId,
+        label: TARGET.label,
+        httpBaseUrl: TARGET.httpBaseUrl,
+        socketUrl: TARGET.wsBaseUrl,
+        httpAuthorization: null,
+        target: TARGET,
+      }),
+    ),
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,

@@ -655,6 +655,20 @@ describe("thread outbox", () => {
     ).toBe(false);
   });
 
+  it("restores a message after denied verification instead of retrying it on reconnect", () => {
+    const denied = new EnvironmentRpcUnavailableError({
+      environmentId: "remote",
+      message: "Socket is not connected",
+      attestationDenied: true,
+    });
+    expect(
+      resolveThreadOutboxFailureAction({ stage: "start-turn", error: denied, interrupted: false }),
+    ).toBe("restore");
+    expect(shouldRetryThreadOutboxDelivery({ _tag: "AttachmentUploadError", cause: denied })).toBe(
+      false,
+    );
+  });
+
   it("does not resend a settings change the server already rejected", () => {
     // A rejected command ID is answered from its receipt forever, so retrying it never succeeds.
     const rejected = new OrchestrationDispatchCommandError({

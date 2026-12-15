@@ -1,4 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { clientAttestation, unavailableAttestation } from "@t3tools/client-runtime/attestation";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ORCHESTRATION_V2_WS_METHODS, ThreadId, WS_METHODS } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -437,6 +438,73 @@ it("a draft opened with a pull request chip starts with the caret after the chip
   // Typed text belongs after the chip; before it, `/` touches the chip's link and reads as a path.
   await vi.waitFor(() => expect(editor.element().textContent?.trimEnd().endsWith("/")).toBe(true));
 });
+
+it.each(["new", "existing"] as const)(
+  "shows the message locally while verification is pending and restores it on refusal (%s thread)",
+  async (kind) => {
+    const thread = threadWithHistory(`verify-${kind}`, 1);
+    using _environment = installFakeEnvironment(kind === "new" ? [] : [thread], {
+      acceptCommands: true,
+    });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const draftId = DraftId.make("verification-draft");
+    if (kind === "new") {
+      useComposerDraftStore
+        .getState()
+        .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+          threadId: thread.id,
+        });
+    }
+    const route = kind === "new" ? `/draft/${draftId}` : `/${ENVIRONMENT_ID}/${thread.id}`;
+    const router = getRouter(createMemoryHistory({ initialEntries: [route] }));
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    const editor = page.getByTestId("composer-editor");
+    await expect.element(editor).toBeVisible();
+    await expect
+      .element(
+        kind === "new"
+          ? page.getByText("render", { exact: true }).first()
+          : page.getByText(`Answer 0 for ${thread.id}.`),
+      )
+      .toBeVisible();
+    const check =
+      Promise.withResolvers<Awaited<ReturnType<typeof clientAttestation.authorizeWithOverride>>>();
+    using verify = vi
+      .spyOn(clientAttestation, "authorizeWithOverride")
+      .mockReturnValue(check.promise);
+    using launch = holdRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, Effect.interrupt);
+    const assertLocal = () => {
+      expect(launch.calls).toHaveLength(0);
+      expect(dispatchedCommands().some((command) => command.type === "message.dispatch")).toBe(
+        false,
+      );
+    };
+    await userEvent.click(editor);
+    const prompt = `Verify ${kind} message before sending`;
+    const bubble = page.getByLabelText("Conversation").getByText(prompt, { exact: true });
+    await userEvent.keyboard(`${prompt}{Enter}`);
+    try {
+      await vi.waitFor(() => expect(verify).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(editor.element().textContent).toBe(""));
+      await expect.element(bubble).toBeVisible();
+      assertLocal();
+    } finally {
+      check.resolve({
+        allowed: false,
+        requiresOverride: false,
+        status: unavailableAttestation(window.location.origin, "Verification refused"),
+      });
+    }
+    await expect.element(editor).toHaveTextContent(prompt);
+    await expect.element(page.getByText("Verification refused").first()).toBeVisible();
+    await expect.element(bubble).not.toBeInTheDocument();
+    assertLocal();
+  },
+);
 
 it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
   const thread = threadWithHistory("rejected-send", 1);

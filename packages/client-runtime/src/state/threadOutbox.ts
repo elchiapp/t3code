@@ -67,9 +67,10 @@ export function shouldRetryThreadOutboxDelivery(error: unknown): boolean {
       case "OrchestrationDispatchCommandError":
       case "EnvironmentAuthorizationError":
         return false;
+      case "EnvironmentRpcUnavailableError":
+        return !("attestationDenied" in error && error.attestationDenied === true);
       case "ConnectionTransientError":
       case "RpcClientError":
-      case "EnvironmentRpcUnavailableError":
       case "EnvironmentNotRegisteredError":
         return true;
       // A shared upload's failure decides by what made the upload fail.

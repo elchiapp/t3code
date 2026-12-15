@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -62,7 +63,10 @@ vi.mock("../../state/projects", () => ({
   projectEnvironment: { readFile: mocks.readFile, openScratch: {} },
 }));
 vi.mock("../../state/session", () => ({
-  environmentSession: { sessionStateAtom: mocks.session },
+  environmentSession: {
+    sessionStateAtom: mocks.session,
+    preparedConnectionValueAtom: () => Atom.make(Option.none()),
+  },
 }));
 vi.mock("../../state/presentation", () => ({
   useEnvironmentPresentation: mocks.presentation,

@@ -31,7 +31,12 @@ const metadataCommands = new Set([
 ]);
 
 export function requiresClientAttestation(method: string, input: unknown): boolean {
-  if (method === WS_METHODS.attachmentsCreateUploadUrl) return true;
+  if (
+    method === ORCHESTRATION_V2_WS_METHODS.launchThread ||
+    method === WS_METHODS.attachmentsCreateUploadUrl ||
+    method === WS_METHODS.assetsPersistChatAttachments
+  )
+    return true;
   if (method !== ORCHESTRATION_V2_WS_METHODS.dispatchCommand) return false;
   if (
     typeof input !== "object" ||

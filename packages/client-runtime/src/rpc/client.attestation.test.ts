@@ -85,7 +85,10 @@ it.effect("does not dispatch when device verification fails", () =>
       status: unavailableAttestation("https://vm.example", "Attestation failed"),
     });
     const error = yield* Effect.flip(test.execute);
-    expect(error._tag).toBe("EnvironmentRpcUnavailableError");
+    expect(error).toMatchObject({
+      _tag: "EnvironmentRpcUnavailableError",
+      attestationDenied: true,
+    });
     expect(error.message).toBe(
       "This environment was not attested. Confirm sending in the composer.",
     );

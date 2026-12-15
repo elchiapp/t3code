@@ -47,6 +47,12 @@ describe("attestation write boundary", () => {
       }),
     ).toBe(true);
     expect(requiresClientAttestation(WS_METHODS.attachmentsCreateUploadUrl, {})).toBe(true);
+    expect(requiresClientAttestation(WS_METHODS.assetsPersistChatAttachments, {})).toBe(true);
+    expect(
+      requiresClientAttestation(ORCHESTRATION_V2_WS_METHODS.launchThread, {
+        initialMessage: { text: "first message" },
+      }),
+    ).toBe(true);
   });
   it("does not block ordinary reads", () => {
     expect(requiresClientAttestation(WS_METHODS.serverGetConfig, {})).toBe(false);

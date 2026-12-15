@@ -2802,16 +2802,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return false;
     }
     event?.preventDefault();
-    const targetKey = composerDraftTargetKeyRef.current;
     const promptAtSend = promptRef.current;
-    if (
-      !(await attestation.authorize()) ||
-      targetKey !== composerDraftTargetKeyRef.current ||
-      promptAtSend !== promptRef.current ||
-      countPreparingComposerImages(attachmentTargetKey) > 0 ||
-      pendingDraftWork.has(attachmentTargetKey)
-    )
-      return false;
+    // Normal messages render locally before the RPC verifies their actual route and provider.
+    // These actions can affect other requests or skip message dispatch altogether.
+    const authorizeBeforeSubmit =
+      submissionTarget !== "provider-turn" ||
+      isEditingQueuedMessage ||
+      pendingApprovals.length > 0 ||
+      multipleModelSelections !== null ||
+      (!promptAtSend.trim() &&
+        composerImages.length === 0 &&
+        composerFiles.length === 0 &&
+        countPreparingComposerImages(attachmentTargetKey) === 0) ||
+      promptAtSend.trimStart().startsWith("/");
+    if (authorizeBeforeSubmit) {
+      const targetKey = composerDraftTargetKeyRef.current;
+      if (
+        !(await attestation.authorize()) ||
+        targetKey !== composerDraftTargetKeyRef.current ||
+        promptAtSend !== promptRef.current ||
+        countPreparingComposerImages(attachmentTargetKey) > 0 ||
+        pendingDraftWork.has(attachmentTargetKey)
+      )
+        return false;
+    }
     if (
       options?.fromShortcut &&
       // Send-and-next shares Mod+Shift+Enter with the queue shortcut when sending needs a modifier,
@@ -2918,9 +2932,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const handleSubmitMessageStable = useStableCallback(handleSubmitMessage);
   const submitCitationAndSend = () => {
-    // The attested send authorizes first, so it settles asynchronously. The
-    // editor only needs to know a send is in flight: the prompt rewrite is
-    // still pending when it restores focus, so it must not emit the old caret.
+    // A send may still be pending when the editor restores focus. Keep the old caret
+    // out of the rewritten prompt.
     void submitComposer(
       undefined,
       resolveComposerDispatchMode({

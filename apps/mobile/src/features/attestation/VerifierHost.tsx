@@ -11,6 +11,8 @@ import * as Effect from "effect/Effect";
 import {
   clientAttestation,
   unavailableAttestation,
+  createDeviceSharing,
+  type DeviceApprovalOperations,
   createDeviceApprovalController,
   registerDeviceVersionOperations,
   createProofCollector,
@@ -20,6 +22,7 @@ import * as Schema from "effect/Schema";
 import { AttestationVersionReview } from "@t3tools/contracts";
 import { createMobileDeviceVerifier } from "./deviceVerifier";
 import {
+  pairedDeviceKeys,
   nativeTransportProtected,
   readBundledMobilePolicy,
   authenticateAttestationOwner,
@@ -100,6 +103,7 @@ export function VerifierHost() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the native WebView verifier, signed asset and request registry in step with this host's mounted lifecycle.
   useEffect(() => {
     let active = true;
+    let stopSharing: (() => void) | undefined;
     const currentAttempt = attempt;
     const unavailable = () => {
       removeVersionOperations.current?.();
@@ -186,98 +190,118 @@ export function VerifierHost() {
       };
       resetVerifier();
       let authenticating: string | undefined;
-      const approvals = createDeviceApprovalController(
-        {
-          review: async (origin) => {
-            if (!policy.environmentOrigins.includes(origin))
-              throw new Error("This environment has no trusted review policy.");
-            const results = await Promise.allSettled([
-              (async () => {
-                const prepared = (await call("prepare")) as {
-                  nonce: string;
-                  challenge: Readonly<Record<string, unknown>>;
-                };
-                const evidence = await collectProof(policy.proofOrigin, {
-                  version: 1,
-                  modelOrigin: policy.modelOrigin,
-                  tlsSpkiSha256: policy.tlsSpkiSha256,
-                  nonce: prepared.nonce,
+      const operations: DeviceApprovalOperations = {
+        review: async (origin) => {
+          if (!policy.environmentOrigins.includes(origin))
+            throw new Error("This environment has no trusted review policy.");
+          const results = await Promise.allSettled([
+            (async () => {
+              const prepared = (await call("prepare")) as {
+                nonce: string;
+                challenge: Readonly<Record<string, unknown>>;
+              };
+              const evidence = await collectProof(policy.proofOrigin, {
+                version: 1,
+                modelOrigin: policy.modelOrigin,
+                tlsSpkiSha256: policy.tlsSpkiSha256,
+                nonce: prepared.nonce,
+                challenge: prepared.challenge,
+              });
+              return decodeVersionReview(
+                await call("reviewFirmware", {
+                  origin,
                   challenge: prepared.challenge,
-                });
-                return decodeVersionReview(
-                  await call("reviewFirmware", {
-                    origin,
-                    challenge: prepared.challenge,
-                    evidence,
-                    ...(await firmwareInputs(evidence)),
-                  }),
-                );
-              })(),
-              (async () =>
-                decodeVersionReview(
-                  await call("reviewInference", {
-                    origin,
-                    decisions: await mobileVersionStore.read(),
-                  }),
-                ))(),
-            ]);
-            const reviews = results.map((result, index): AttestationVersionReview =>
-              result.status === "fulfilled"
-                ? result.value
-                : {
-                    id: "",
-                    origin,
-                    component: index === 0 ? "vm-firmware" : "inference-release",
-                    targetOrigin:
-                      index === 0
-                        ? policy.modelOrigin
-                        : (policy.inferenceOrigin ?? "Not configured"),
-                    binding: "",
-                    vendor: index === 0 ? "Google" : "Tinfoil",
-                    title:
-                      index === 0
-                        ? m(msg("VM boot firmware (UEFI)"))
-                        : m(msg("Inference release")),
-                    version: "Unavailable",
-                    fingerprint: "",
-                    previousVersion: null,
-                    previousFingerprint: null,
-                    eligible: false,
-                    approvalState: "rejected",
-                    explanation:
-                      "Fresh evidence did not pass: " +
-                      String(
-                        result.reason instanceof Error
-                          ? result.reason.message
-                          : "Review unavailable",
-                      ).slice(0, 200),
-                    changes: [],
-                    links: [],
-                    sourceAvailability: "Source links require verified evidence.",
-                    expiresAt: Date.now() + 60_000,
-                  },
-            );
-            return reviews;
-          },
-          authenticate: async (reason, review) => {
-            authenticating = review.id;
-            return authenticateAttestationOwner(reason).finally(() => {
-              authenticating = undefined;
-            });
-          },
-          read: mobileVersionStore.read,
-          write: mobileVersionStore.write,
-          invalidate: resetVerifier,
+                  evidence,
+                  ...(await firmwareInputs(evidence)),
+                }),
+              );
+            })(),
+            (async () =>
+              decodeVersionReview(
+                await call("reviewInference", {
+                  origin,
+                  decisions: await mobileVersionStore.read(),
+                }),
+              ))(),
+          ]);
+          const reviews = results.map((result, index): AttestationVersionReview =>
+            result.status === "fulfilled"
+              ? result.value
+              : {
+                  id: "",
+                  origin,
+                  component: index === 0 ? "vm-firmware" : "inference-release",
+                  targetOrigin:
+                    index === 0 ? policy.modelOrigin : (policy.inferenceOrigin ?? "Not configured"),
+                  binding: "",
+                  vendor: index === 0 ? "Google" : "Tinfoil",
+                  title:
+                    index === 0 ? m(msg("VM boot firmware (UEFI)")) : m(msg("Inference release")),
+                  version: "Unavailable",
+                  fingerprint: "",
+                  previousVersion: null,
+                  previousFingerprint: null,
+                  eligible: false,
+                  approvalState: "rejected",
+                  explanation:
+                    "Fresh evidence did not pass: " +
+                    String(
+                      result.reason instanceof Error ? result.reason.message : "Review unavailable",
+                    ).slice(0, 200),
+                  changes: [],
+                  links: [],
+                  sourceAvailability: "Source links require verified evidence.",
+                  expiresAt: Date.now() + 60_000,
+                },
+          );
+          return reviews;
         },
-        Date.now,
-        () => Crypto.randomUUID(),
+        authenticate: async (reason, review) => {
+          authenticating = review.id;
+          return authenticateAttestationOwner(reason).finally(() => {
+            authenticating = undefined;
+          });
+        },
+        read: mobileVersionStore.read,
+        write: mobileVersionStore.write,
+        invalidate: resetVerifier,
+      };
+      const approvals = createDeviceApprovalController(operations, Date.now, () =>
+        Crypto.randomUUID(),
       );
+      const keys = pairedDeviceKeys();
+      const sharing = keys
+        ? createDeviceSharing({
+            ...operations,
+            keys,
+            take: approvals.takeForSharing,
+            now: Date.now,
+            policy: async () => {
+              if (
+                !active ||
+                !ready.current ||
+                !nativeTransportProtected() ||
+                !policy.environmentOrigins[0]
+              )
+                throw new Error("Device verifier is unavailable.");
+              return {
+                origin: policy.environmentOrigins[0],
+                modelOrigin: policy.modelOrigin,
+                tlsSpkiSha256: policy.tlsSpkiSha256,
+                inferenceOrigin: policy.inferenceOrigin,
+              };
+            },
+          })
+        : undefined;
+      stopSharing = sharing?.stop;
       versionOperations.current = {
+        ...(sharing ? { deviceSharing: sharing.run } : {}),
         review: (origin) => approvals.review(origin),
         decide: (decision) => {
           if (decision.action === "cancel" && authenticating === decision.reviewId)
             cancelAttestationAuthentication();
-          return approvals.decide(decision.reviewId, decision.action);
+          const decide = () => approvals.decide(decision.reviewId, decision.action);
+          return sharing && decision.action !== "cancel" ? sharing.exclusive(decide) : decide();
         },
       };
       setDocument({ html: text, id: ++documentId.current + currentAttempt });
@@ -292,6 +316,7 @@ export function VerifierHost() {
     });
     return () => {
       active = false;
+      stopSharing?.();
       removeRecovery();
       unavailable();
     };

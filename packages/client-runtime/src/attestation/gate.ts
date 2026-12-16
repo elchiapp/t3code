@@ -8,10 +8,13 @@ import {
 } from "./scope.ts";
 import type { AttestationRequest, AttestationStatus, DesktopBridge } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+export { createDeviceSharing, type SharingOperations, type DeviceKeys } from "./sharing.ts";
 export { withClientAttestationThread } from "./commands.ts";
 export { attestationReport, type AttestationProvider } from "./report.ts";
 export { localAttestationOrigin } from "./scope.ts";
 export {
+  deviceSharing,
+  shareVersion,
   canReviewAttestationVersions,
   reviewAttestationVersions,
   decideAttestationVersion,
@@ -21,7 +24,11 @@ export {
   configureAttestationAuthentication,
   type DeviceVersionOperations,
 } from "./versions.ts";
-export { createDeviceApprovalController, type DeviceVersionDecisionRecord } from "./approvals.ts";
+export {
+  createDeviceApprovalController,
+  type DeviceApprovalOperations,
+  type DeviceVersionDecisionRecord,
+} from "./approvals.ts";
 export { createProofCollector } from "./proofCollector.mjs";
 
 const REQUIRED_CHECKS = [

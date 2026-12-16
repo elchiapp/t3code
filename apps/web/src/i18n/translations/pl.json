@@ -25067,5 +25067,19 @@
   "020d18c320e5dd3f": "Przenieś niżej",
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
+  "262b36d9461defe6": "Zatwierdzono tutaj. Pozostaw T3 otwarte na obu urządzeniach i sprawdź tarczę u odbiorcy.",
+  "e436f30ff4a7ef65": "Przed ponowną próbą sprawdź każde urządzenie.",
+  "62c90d1860f6321f": "Zatwierdź na sparowanych urządzeniach",
+  "b0461cda7f57b459": "Zatwierdź tutaj",
+  "ad8d8672cd043f3f": "Sparowane urządzenia",
+  "5ad16b633cdd89b9": "Sprawdź blokadę i połączenie. Nadal można zatwierdzać lokalnie.",
+  "a697d09d9d25dd04": "Gotowe",
+  "1676d8afd761d964": "Oczekiwanie na urządzenie",
+  "84b217ee1fe0f222": "Rozłącz tutaj",
+  "0f0d6d798c05350e": "Rozłącz…",
+  "22c1fd9f6c6cada0": "Otwórz Paruj urządzenia na obu urządzeniach. Zaufaj tylko przy zgodnych kodach.",
+  "744788cc5401bfa6": "Kody zgodne · Zaufaj urządzeniu",
+  "b13f28263829e3c5": "Zatrzymaj parowanie",
+  "f0749dbc71759da0": "Paruj urządzenia"
 }

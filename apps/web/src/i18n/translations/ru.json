@@ -24996,5 +24996,19 @@
   "8e172965a57a4524": "Retrying succeeds only after the attestation check passes. Review the new version here; approving it needs your system authentication.",
   "3c5fc7d31968bf44": "Retrying succeeds only after the attestation check passes. Review the pending update in T3 Attested on",
   "3be2db9614819b76": "Required checks passed. The owner approves each message",
-  "6e7a108f7c46dee0": "Title not generated. Open the thread for details and to retry."
+  "6e7a108f7c46dee0": "Title not generated. Open the thread for details and to retry.",
+  "262b36d9461defe6": "Одобрено здесь. Оставьте T3 открытым на обоих устройствах и проверьте щит на принимающем устройстве.",
+  "e436f30ff4a7ef65": "Перед повтором проверьте каждое устройство.",
+  "62c90d1860f6321f": "Одобрить на связанных устройствах",
+  "b0461cda7f57b459": "Одобрить здесь",
+  "ad8d8672cd043f3f": "Связанные устройства",
+  "5ad16b633cdd89b9": "Проверьте блокировку и подключение. Локальное одобрение доступно.",
+  "a697d09d9d25dd04": "Готово",
+  "1676d8afd761d964": "Ожидание устройства",
+  "84b217ee1fe0f222": "Отвязать здесь",
+  "0f0d6d798c05350e": "Отвязать…",
+  "22c1fd9f6c6cada0": "Откройте «Связать устройства» на обоих устройствах. Доверяйте только при совпадении кодов.",
+  "744788cc5401bfa6": "Коды совпадают · Доверять",
+  "b13f28263829e3c5": "Остановить сопряжение",
+  "f0749dbc71759da0": "Связать устройства"
 }

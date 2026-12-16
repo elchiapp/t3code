@@ -4,6 +4,7 @@ import {
   getAttestationStatus,
   getAttestationVersionReviews,
   decideAttestationVersion,
+  deviceSharing,
   configureAttestationAuthentication,
 } from "./methods/attestation.ts";
 
@@ -112,6 +113,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(getAttestationStatus);
   yield* ipc.handle(getAttestationVersionReviews);
   yield* ipc.handle(decideAttestationVersion);
+  yield* ipc.handle(deviceSharing);
   yield* ipc.handle(configureAttestationAuthentication);
   yield* installNotificationBadge();
   yield* PreviewIpc.installPreviewEventForwarding();

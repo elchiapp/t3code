@@ -2,6 +2,8 @@ import {
   AttestationRequest,
   AttestationStatus,
   AttestationVersionReview,
+  DeviceSharingRequest,
+  DeviceSharingStatus,
   AttestationVersionDecision,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -74,6 +76,17 @@ export const decideAttestationVersion = DesktopIpc.makeIpcMethod({
     yield* trustedCaller(event);
     const verifier = yield* DesktopAttestation.DesktopAttestation;
     return yield* verifier.decideVersion(request);
+  }),
+});
+
+export const deviceSharing = DesktopIpc.makeIpcMethod({
+  channel: Channels.DEVICE_SHARING_CHANNEL,
+  payload: DeviceSharingRequest,
+  result: DeviceSharingStatus,
+  handler: Effect.fn("desktop.ipc.attestation.deviceSharing")(function* (command, event) {
+    yield* trustedCaller(event);
+    const verifier = yield* DesktopAttestation.DesktopAttestation;
+    return yield* verifier.deviceSharing(command);
   }),
 });
 

@@ -21921,5 +21921,19 @@
   "8e172965a57a4524": "Retrying succeeds only after the attestation check passes. Review the new version here; approving it needs your system authentication.",
   "3c5fc7d31968bf44": "Retrying succeeds only after the attestation check passes. Review the pending update in T3 Attested on",
   "3be2db9614819b76": "Required checks passed. The owner approves each message",
-  "6e7a108f7c46dee0": "Title not generated. Open the thread for details and to retry."
+  "6e7a108f7c46dee0": "Title not generated. Open the thread for details and to retry.",
+  "262b36d9461defe6": "已在本机批准。请在两台设备上保持 T3 打开，并检查接收设备的盾牌。",
+  "e436f30ff4a7ef65": "重试前请检查每台设备。",
+  "62c90d1860f6321f": "在已配对设备上批准",
+  "b0461cda7f57b459": "在本机批准",
+  "ad8d8672cd043f3f": "已配对设备",
+  "5ad16b633cdd89b9": "请检查设备锁和连接。仍可在本机批准。",
+  "a697d09d9d25dd04": "就绪",
+  "1676d8afd761d964": "等待设备",
+  "84b217ee1fe0f222": "在此取消配对",
+  "0f0d6d798c05350e": "取消配对…",
+  "22c1fd9f6c6cada0": "在两台设备上打开“配对设备”。仅在代码一致时信任。",
+  "744788cc5401bfa6": "代码一致 · 信任设备",
+  "b13f28263829e3c5": "停止配对",
+  "f0749dbc71759da0": "配对设备"
 }

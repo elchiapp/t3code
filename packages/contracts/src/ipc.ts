@@ -1134,6 +1134,7 @@ export interface DesktopBridge {
     decision: import("./attestation.ts").AttestationVersionDecision,
   ) => Promise<"approved" | "revoked" | "cancelled">;
   onAttestationVersionsChanged?: (listener: () => void) => () => void;
+  deviceSharing?: import("./attestation.ts").DeviceSharing;
   configureAttestationAuthentication?: () => Promise<boolean>;
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;

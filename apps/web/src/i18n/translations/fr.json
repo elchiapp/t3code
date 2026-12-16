@@ -23611,5 +23611,19 @@
   "8e172965a57a4524": "Retrying succeeds only after the attestation check passes. Review the new version here; approving it needs your system authentication.",
   "3c5fc7d31968bf44": "Retrying succeeds only after the attestation check passes. Review the pending update in T3 Attested on",
   "3be2db9614819b76": "Required checks passed. The owner approves each message",
-  "6e7a108f7c46dee0": "Title not generated. Open the thread for details and to retry."
+  "6e7a108f7c46dee0": "Title not generated. Open the thread for details and to retry.",
+  "262b36d9461defe6": "Approuvé ici. Gardez T3 ouvert sur les deux appareils et vérifiez le bouclier du destinataire.",
+  "e436f30ff4a7ef65": "Vérifiez chaque appareil avant de réessayer.",
+  "62c90d1860f6321f": "Approuver sur les appareils jumelés",
+  "b0461cda7f57b459": "Approuver ici",
+  "ad8d8672cd043f3f": "Appareils jumelés",
+  "5ad16b633cdd89b9": "Vérifiez le verrouillage et la connexion. L’approbation locale reste disponible.",
+  "a697d09d9d25dd04": "Prêt",
+  "1676d8afd761d964": "En attente de l’appareil",
+  "84b217ee1fe0f222": "Déjumeler ici",
+  "0f0d6d798c05350e": "Déjumeler…",
+  "22c1fd9f6c6cada0": "Ouvrez Jumeler les appareils sur les deux appareils. Vérifiez que les codes correspondent.",
+  "744788cc5401bfa6": "Codes identiques · Faire confiance",
+  "b13f28263829e3c5": "Arrêter le jumelage",
+  "f0749dbc71759da0": "Jumeler les appareils"
 }

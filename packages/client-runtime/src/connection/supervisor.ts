@@ -1,3 +1,4 @@
+import { deliverApprovals } from "../attestation/delivery.ts";
 import { WS_METHODS } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
@@ -1552,6 +1553,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     generation = nextGeneration;
     yield* Ref.set(activeLease, Option.some(connectedLease));
     yield* setLease(prepared, Option.some(connectedLease.prepared));
+    yield* deliverApprovals(connectedLease.prepared.httpBaseUrl, connectedLease.session).pipe(
+      Effect.forkScoped,
+    );
     yield* setLease(session, Option.some(connectedLease.session));
     yield* setLease(openingSession, Option.none());
     if (learner !== undefined) {

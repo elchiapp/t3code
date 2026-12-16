@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This build-only adapter compiles and copies native OS-auth helpers before packaging.
+// oxlint-disable effecttsgo/node-builtin-import -- This build-only adapter compiles and copies native OS-auth helpers before packaging.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import * as NodeFSP from "node:fs/promises";
@@ -50,6 +50,7 @@ export async function stageAttestationAuth(input: {
       "xcrun",
       [
         "swiftc",
+        NodePath.join(input.repoRoot, "apps/mobile/modules/t3-attestation/ios/T3ApprovalKey.swift"),
         NodePath.join(source, "macos.swift"),
         "-O",
         "-framework",

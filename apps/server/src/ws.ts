@@ -1,3 +1,5 @@
+import * as Clock from "effect/Clock";
+import { exchangeApprovalFrames } from "./approvalRelay.ts";
 import {
   AgentToolsListError,
   GitCommandError,
@@ -3235,6 +3237,10 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
+        [WS_METHODS.exchangeApprovalFrames]: ({ frame }) =>
+          Effect.map(Clock.currentTimeMillis, (now) =>
+            exchangeApprovalFrames(currentSessionId, frame, now),
+          ),
         [WS_METHODS.serverGetConfig]: (_input) =>
           loadServerConfig({
             usageLimitsCommand: false,

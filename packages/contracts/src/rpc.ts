@@ -1,3 +1,4 @@
+import { ApprovalFrame } from "./attestation.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -622,6 +623,7 @@ export const WS_METHODS = {
   deviceAction: "device.action",
 
   serverProbe: "server.probe",
+  exchangeApprovalFrames: "server.exchangeApprovalFrames",
   serverGetConfig: "server.getConfig",
   serverGetNpmRelease: "server.getNpmRelease",
   serverRefreshProviders: "server.refreshProviders",
@@ -806,6 +808,12 @@ const WsServerProbeRpc = Rpc.make(WS_METHODS.serverProbe, {
   success: Schema.Struct({
     serverTime: Schema.optionalKey(IsoDateTime),
   }),
+  error: EnvironmentAuthorizationError,
+});
+
+const WsExchangeApprovalFramesRpc = Rpc.make(WS_METHODS.exchangeApprovalFrames, {
+  payload: Schema.Struct({ frame: ApprovalFrame }),
+  success: Schema.Array(ApprovalFrame).check(Schema.isMaxLength(16)),
   error: EnvironmentAuthorizationError,
 });
 
@@ -2712,6 +2720,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssueTrackersBindProjectRpc,
   WsGuestShareCreateRpc,
   WsServerProbeRpc,
+  WsExchangeApprovalFramesRpc,
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
   WsToolsListRpc,

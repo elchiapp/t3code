@@ -161,6 +161,7 @@ export const GET_ATTESTATION_STATUS_CHANNEL = "desktop:get-attestation-status";
 export const GET_ATTESTATION_VERSION_REVIEWS_CHANNEL = "desktop:get-attestation-version-reviews";
 export const DECIDE_ATTESTATION_VERSION_CHANNEL = "desktop:decide-attestation-version";
 export const ATTESTATION_VERSIONS_CHANGED_CHANNEL = "desktop:attestation-versions-changed";
+export const DEVICE_SHARING_CHANNEL = "desktop:device-sharing";
 export const CONFIGURE_ATTESTATION_AUTHENTICATION_CHANNEL =
   "desktop:configure-attestation-authentication";
 export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";

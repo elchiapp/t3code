@@ -4,8 +4,14 @@ import { msg } from "gt-react-native";
 import { m as resolveAttestationCopy } from "../../i18n/messages";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Linking, Pressable, View } from "react-native";
-import type { AttestationVersionReview as Review } from "@t3tools/contracts";
+import type {
+  AttestationVersionReview as Review,
+  DeviceSharingRequest,
+  DeviceSharingStatus,
+} from "@t3tools/contracts";
 import {
+  deviceSharing,
+  shareVersion,
   canReviewAttestationVersions,
   decideAttestationVersion,
   reviewAttestationVersions,
@@ -54,10 +60,56 @@ export function VersionReview({
   const [message, setMessage] = useState<string | null>(null);
   const [errorDetails, setErrorDetails] = useState<string | null>(null);
   const mounted = useRef(true);
+  const deciding = useRef(new Set<string>());
   const current = useRef<ReadonlyArray<Review>>([]);
   const generation = useRef(0);
   const inspected = useRef(false);
   const previousApproval = useRef(false);
+  const sharing = deviceSharing();
+  const [linked, setLinked] = useState<DeviceSharingStatus | null>(null);
+  const [sharingError, setSharingError] = useState(false);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const activeTargets = linked?.peers.filter((d) => d.ready) ?? [];
+  const sharedRequest = useRef(0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- While the shield is visible, reflect discoveries and expiring peer requests from the device verifier.
+  useEffect(() => {
+    if (!sharing || busy || sharingError) return;
+    const generation = ++sharedRequest.current;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = async () => {
+      try {
+        const value = await sharing({ action: "status" });
+        if (generation !== sharedRequest.current) return;
+        setLinked(value);
+        if (value.pairing || value.peers.length) timer = setTimeout(() => void check(), 2500);
+      } catch {
+        if (generation === sharedRequest.current) setSharingError(true);
+      }
+    };
+    void check();
+    return () => {
+      sharedRequest.current++;
+      clearTimeout(timer);
+    };
+  }, [sharing, busy, sharingError]);
+
+  const manage = async (command: DeviceSharingRequest) => {
+    if (!sharing || busy) return;
+    sharedRequest.current++;
+    setBusy(true);
+    setSharingError(false);
+    setRemoving(null);
+    setMessage(null);
+    try {
+      const state = await sharing(command);
+      if (mounted.current) setLinked(state);
+    } catch {
+      if (mounted.current) setSharingError(true);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
   const available = canReviewAttestationVersions();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Closing the review cancels native authentication and invalidates any in-flight proof lookup.
   useEffect(() => {
@@ -67,13 +119,15 @@ export function VersionReview({
       inspected.current = false;
       generation.current++;
       for (const review of current.current)
-        void decideAttestationVersion({ reviewId: review.id, action: "cancel" }).catch(() => {});
+        if (!deciding.current.has(review.id))
+          void decideAttestationVersion({ reviewId: review.id, action: "cancel" }).catch(() => {});
     };
   }, []);
   const load = useCallback(async () => {
     const request = ++generation.current;
     for (const review of current.current)
-      void decideAttestationVersion({ reviewId: review.id, action: "cancel" }).catch(() => {});
+      if (!deciding.current.has(review.id))
+        void decideAttestationVersion({ reviewId: review.id, action: "cancel" }).catch(() => {});
     current.current = [];
     const next = await reviewAttestationVersions(origin);
     if (!mounted.current || request !== generation.current) {
@@ -107,7 +161,7 @@ export function VersionReview({
     previousApproval.current = needsApproval;
     if (shouldInspect) void inspect();
   }, [available, inspect, needsApproval]);
-  const decide = async (review: Review, action: "approve" | "revoke") => {
+  const decide = async (review: Review, action: "approve" | "revoke" | "share") => {
     setBusy(true);
     setMessage(null);
     setErrorDetails(null);
@@ -129,7 +183,28 @@ export function VersionReview({
           }
           selected = next;
         }
-        const result = await decideAttestationVersion({ reviewId: selected.id, action });
+        deciding.current.add(selected.id);
+        if (action === "share") {
+          try {
+            await shareVersion(
+              selected.id,
+              activeTargets.map((d) => d.id),
+            );
+            if (mounted.current) {
+              setMessage(
+                attestationCopy`Approved here. Keep T3 open on both devices and check the receiving shield.`,
+              );
+              onChanged();
+              await load();
+            }
+          } finally {
+            deciding.current.delete(selected.id);
+          }
+          return;
+        }
+        const result = await decideAttestationVersion({ reviewId: selected.id, action }).finally(
+          () => deciding.current.delete(selected.id),
+        );
         if (!mounted.current) return;
         if (result === "cancelled") setMessage(attestationCopy`Cancelled.`);
         else setMessage(attestationCopy`Saved. Checking your connection…`);
@@ -137,7 +212,8 @@ export function VersionReview({
         await load();
       } catch (cause) {
         if (mounted.current) {
-          setMessage(attestationCopy`Your approval wasn't saved. Try again or open details.`);
+          if (action === "share") setMessage(attestationCopy`Check each device before retrying.`);
+          else setMessage(attestationCopy`Your approval wasn't saved. Try again or open details.`);
           setErrorDetails(cause instanceof Error ? cause.message : "Approval is unavailable.");
           await load().catch(() => {});
         }
@@ -163,6 +239,22 @@ export function VersionReview({
       else next.add(id);
       return next;
     });
+  const share = (review: Review) =>
+    !sharingError &&
+    activeTargets.length > 0 &&
+    review.eligible &&
+    (review.approvalState === "required" || review.approvalState === "approved") ? (
+      <View className="gap-1">
+        <Button
+          label={attestationCopy`Approve on paired devices`}
+          disabled={busy}
+          onPress={() => void decide(review, "share")}
+        />
+        <Text className="text-xs text-foreground-muted">
+          {activeTargets.map((d) => d.label + " · " + d.id.slice(0, 6)).join(", ")}
+        </Text>
+      </View>
+    ) : null;
   const details = (review: Review) => (
     <View className="gap-2">
       <Text className="text-sm text-foreground-muted">{review.explanation}</Text>
@@ -201,6 +293,7 @@ export function VersionReview({
           safe.
         </T>
       </Text>
+      {review.approvalState === "approved" && share(review)}
       {review.approvalState === "approved" && (
         <Pressable
           accessibilityRole="button"
@@ -257,12 +350,17 @@ export function VersionReview({
           </Text>
           {review.approvalState !== "approved" && (
             <Button
-              label={attestationCopy`Approve update`}
+              label={
+                activeTargets.length
+                  ? attestationCopy`Approve here`
+                  : attestationCopy`Approve update`
+              }
               tone="contrast"
               disabled={busy || !review.eligible}
               onPress={() => void decide(review, "approve")}
             />
           )}
+          {share(review)}
           {review.eligible && (
             <Text className="text-xs text-foreground-muted">
               <T>Your device will ask you to confirm your identity.</T>
@@ -294,6 +392,108 @@ export function VersionReview({
           {expanded.has(review.id) && details(review)}
         </View>
       ))}
+      {sharing && (linked || sharingError) && (
+        <View className="gap-3 border-t border-border pt-3">
+          <Text className="font-semibold">
+            <T>Paired devices</T>
+          </Text>
+          {sharingError ? (
+            <>
+              <Text>
+                <T>Check your device lock and connection. Local approval is still available.</T>
+              </Text>
+              <Button
+                label={attestationCopy`Try again`}
+                disabled={busy}
+                onPress={() => void manage({ action: "status" })}
+              />
+            </>
+          ) : (
+            linked && (
+              <>
+                {linked.peers.map((peer) => (
+                  <View
+                    key={peer.id}
+                    className="flex-row flex-wrap items-center justify-between gap-1"
+                  >
+                    <View>
+                      <Text>
+                        {peer.label} · {peer.id.slice(0, 6)}
+                      </Text>
+                      <Text className="text-xs text-foreground-muted">
+                        {peer.ready ? <T>Ready</T> : <T>Waiting for device</T>}
+                      </Text>
+                    </View>
+                    {removing === peer.id ? (
+                      <View className="flex-row gap-1">
+                        <Button
+                          size="compact"
+                          tone="danger"
+                          label={attestationCopy`Unpair here`}
+                          disabled={busy}
+                          onPress={() => void manage({ action: "unpair", id: peer.id })}
+                        />
+                        <Button
+                          size="compact"
+                          label={attestationCopy`Cancel`}
+                          onPress={() => setRemoving(null)}
+                        />
+                      </View>
+                    ) : (
+                      <Button
+                        size="compact"
+                        tone="text"
+                        label={attestationCopy`Unpair…`}
+                        disabled={busy}
+                        onPress={() => setRemoving(peer.id)}
+                      />
+                    )}
+                  </View>
+                ))}
+                {linked.pairing ? (
+                  <>
+                    <Text className="text-sm">
+                      <T>Open Pair devices on both devices. Only trust matching codes.</T>
+                    </Text>
+                    {linked.offers.map((peer) => (
+                      <View key={peer.id} className="gap-2 rounded-xl border border-border p-3">
+                        <Text>
+                          {peer.label} · {peer.id.slice(0, 6)}
+                        </Text>
+                        <Text
+                          selectable
+                          className="rounded-lg bg-card-alt py-2 text-center font-mono text-sm"
+                        >
+                          {peer.code.replace(/^(.{19}) /, "$1\n")}
+                        </Text>
+                        <Button
+                          label={attestationCopy`Codes match · Trust device`}
+                          tone="contrast"
+                          disabled={busy}
+                          onPress={() =>
+                            void manage({ action: "trust", id: peer.id, code: peer.code })
+                          }
+                        />
+                      </View>
+                    ))}
+                    <Button
+                      label={attestationCopy`Stop pairing`}
+                      disabled={busy}
+                      onPress={() => void manage({ action: "stop" })}
+                    />
+                  </>
+                ) : (
+                  <Button
+                    label={attestationCopy`Pair devices`}
+                    disabled={busy || linked.peers.length >= 6}
+                    onPress={() => void manage({ action: "start" })}
+                  />
+                )}
+              </>
+            )
+          )}
+        </View>
+      )}
       {errorDetails && (
         <View className="gap-2">
           <Pressable accessibilityRole="button" onPress={() => toggle("error")}>

@@ -13378,5 +13378,19 @@
   "fb09da8aae088a71": "Required platform and inference checks passed. Full VM verification is incomplete.",
   "bf67a7165aa3e8e8": "Inference proxy and endpoint checks passed. This environment is not attested.",
   "86fabb28659cbc69": "Continue where you left off.",
-  "07022d0c39964d56": "Could not retry this thread."
+  "07022d0c39964d56": "Could not retry this thread.",
+  "262b36d9461defe6": "이 기기에서 승인했습니다. 두 기기에서 T3를 열어 두고 수신 기기의 방패를 확인하세요.",
+  "e436f30ff4a7ef65": "다시 시도하기 전에 각 기기를 확인하세요.",
+  "dcb244526342a579": "페어링한 기기에서 승인",
+  "a22514f7ac9ea5c9": "여기에서 승인",
+  "f0ee77ddc08ec6ea": "여기서 페어링 해제",
+  "aacdc98713ac0c02": "페어링 해제…",
+  "201a1cdd1f56bc99": "코드 일치 · 기기 신뢰",
+  "1471cdd07665eeec": "페어링 중지",
+  "987745336655ee00": "기기 페어링",
+  "ad8d8672cd043f3f": "페어링된 기기",
+  "5ad16b633cdd89b9": "잠금 및 연결을 확인하세요. 이 기기에서는 계속 승인할 수 있습니다.",
+  "a697d09d9d25dd04": "준비됨",
+  "1676d8afd761d964": "기기 대기 중",
+  "22c1fd9f6c6cada0": "두 기기에서 기기 페어링을 열고 코드가 일치할 때만 신뢰하세요."
 }

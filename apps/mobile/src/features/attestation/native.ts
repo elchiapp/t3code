@@ -1,9 +1,15 @@
+import * as Crypto from "expo-crypto";
+import * as SecureStore from "expo-secure-store";
+import type { DeviceKeys } from "@t3tools/client-runtime/attestation";
 import { requireOptionalNativeModule } from "expo";
 import { Platform } from "react-native";
 import * as Schema from "effect/Schema";
 import type { MobileProofPolicy } from "./deviceVerifier";
 
 interface NativeAttestation {
+  approvalKey?(create: boolean): Promise<string>;
+  verifyApproval?(key: string, body: string, signature: string): Promise<boolean>;
+  signApproval?(body: string, reason: string): Promise<string | null>;
   policy(): unknown;
   transportProtected(): boolean;
   authenticateOwner?(reason: string): Promise<boolean>;
@@ -53,4 +59,33 @@ export async function authenticateAttestationOwner(reason: string): Promise<bool
 
 export function cancelAttestationAuthentication(): void {
   native?.cancelAuthentication?.();
+}
+
+export function pairedDeviceKeys(): DeviceKeys | undefined {
+  if (
+    !native?.approvalKey ||
+    !native.signApproval ||
+    !native.verifyApproval ||
+    !nativeTransportProtected() ||
+    (Platform.OS === "android" && Number(Platform.Version) < 30)
+  )
+    return undefined;
+  const store = "t3-attested-approved-devices-v2";
+  return {
+    label: Platform.OS === "ios" ? (Platform.isPad ? "iPad" : "iPhone") : "Android",
+    random: () => Crypto.randomUUID(),
+    hash: (text) => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, text),
+    publicKey: (create) => native.approvalKey!(create),
+    verify: (key, text, signature) => native.verifyApproval!(key, text, signature),
+    sign: async (text, reason) => {
+      const result = await native.signApproval!(text, reason);
+      if (!result) throw new Error("Device authentication cancelled.");
+      return result;
+    },
+    load: () => SecureStore.getItemAsync(store),
+    save: (data) =>
+      SecureStore.setItemAsync(store, data, {
+        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      }),
+  };
 }

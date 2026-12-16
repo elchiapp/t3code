@@ -14000,5 +14000,19 @@
   "fb09da8aae088a71": "Required platform and inference checks passed. Full VM verification is incomplete.",
   "bf67a7165aa3e8e8": "Inference proxy and endpoint checks passed. This environment is not attested.",
   "86fabb28659cbc69": "Continue where you left off.",
-  "07022d0c39964d56": "Could not retry this thread."
+  "07022d0c39964d56": "Could not retry this thread.",
+  "262b36d9461defe6": "Approved here. Keep T3 open on both devices and check the receiving shield.",
+  "e436f30ff4a7ef65": "Check each device before retrying.",
+  "dcb244526342a579": "Approve on paired devices",
+  "a22514f7ac9ea5c9": "Approve here",
+  "f0ee77ddc08ec6ea": "Unpair here",
+  "aacdc98713ac0c02": "Unpair…",
+  "201a1cdd1f56bc99": "Codes match · Trust device",
+  "1471cdd07665eeec": "Stop pairing",
+  "987745336655ee00": "Pair devices",
+  "ad8d8672cd043f3f": "Paired devices",
+  "5ad16b633cdd89b9": "Check your device lock and connection. Local approval is still available.",
+  "a697d09d9d25dd04": "Ready",
+  "1676d8afd761d964": "Waiting for device",
+  "22c1fd9f6c6cada0": "Open Pair devices on both devices. Only trust matching codes."
 }

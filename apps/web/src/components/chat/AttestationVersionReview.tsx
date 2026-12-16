@@ -3,8 +3,14 @@ import { useGT as useAttestationCopy } from "gt-react";
 import { msg } from "gt-react";
 import { m as resolveAttestationCopy } from "../../i18n/messages";
 import { useEffect, useRef, useState } from "react";
-import type { AttestationVersionReview as Review } from "@t3tools/contracts";
+import type {
+  AttestationVersionReview as Review,
+  DeviceSharingRequest,
+  DeviceSharingStatus,
+} from "@t3tools/contracts";
 import {
+  deviceSharing,
+  shareVersion,
   canReviewAttestationVersions,
   canConfigureAttestationAuthentication,
   configureAttestationAuthentication,
@@ -68,6 +74,51 @@ export function AttestationVersionReview({
   // which can close this popover; cancelling then would drop an approval the user just
   // authenticated for, and the next review would ask again forever.
   const deciding = useRef(new Set<string>());
+  const sharing = deviceSharing();
+  const [linked, setLinked] = useState<DeviceSharingStatus | null>(null);
+  const [sharingError, setSharingError] = useState(false);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const activeTargets = linked?.peers.filter((d) => d.ready) ?? [];
+  const sharedRequest = useRef(0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- While the shield is visible, reflect discoveries and expiring peer requests from the device verifier.
+  useEffect(() => {
+    if (!sharing || busy || sharingError) return;
+    const generation = ++sharedRequest.current;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = async () => {
+      try {
+        const value = await sharing({ action: "status" });
+        if (generation !== sharedRequest.current) return;
+        setLinked(value);
+        if (value.pairing || value.peers.length) timer = setTimeout(() => void check(), 2500);
+      } catch {
+        if (generation === sharedRequest.current) setSharingError(true);
+      }
+    };
+    void check();
+    return () => {
+      sharedRequest.current++;
+      clearTimeout(timer);
+    };
+  }, [sharing, busy, sharingError]);
+
+  const manage = async (command: DeviceSharingRequest) => {
+    if (!sharing || busy) return;
+    sharedRequest.current++;
+    setBusy(true);
+    setSharingError(false);
+    setRemoving(null);
+    setMessage(null);
+    try {
+      const state = await sharing(command);
+      if (mounted.current) setLinked(state);
+    } catch {
+      if (mounted.current) setSharingError(true);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
   const available = canReviewAttestationVersions();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Closing the review cancels native authentication and invalidates any in-flight proof lookup.
   useEffect(() => {
@@ -115,7 +166,7 @@ export function AttestationVersionReview({
     previousApproval.current = needsApproval;
     if (shouldInspect) void inspect();
   }, [available, inspect, needsApproval]);
-  const decide = async (review: Review, action: "approve" | "revoke") => {
+  const decide = async (review: Review, action: "approve" | "revoke" | "share") => {
     setBusy(true);
     setMessage(null);
     setErrorDetails(null);
@@ -138,6 +189,24 @@ export function AttestationVersionReview({
           selected = next;
         }
         deciding.current.add(selected.id);
+        if (action === "share") {
+          try {
+            await shareVersion(
+              selected.id,
+              activeTargets.map((d) => d.id),
+            );
+            if (mounted.current) {
+              setMessage(
+                attestationCopy`Approved here. Keep T3 open on both devices and check the receiving shield.`,
+              );
+              onChanged();
+              await load();
+            }
+          } finally {
+            deciding.current.delete(selected.id);
+          }
+          return;
+        }
         const result = await decideAttestationVersion({ reviewId: selected.id, action }).finally(
           () => deciding.current.delete(selected.id),
         );
@@ -148,7 +217,8 @@ export function AttestationVersionReview({
         await load();
       } catch (cause) {
         if (mounted.current) {
-          setMessage(attestationCopy`Your approval wasn't saved. Try again or open details.`);
+          if (action === "share") setMessage(attestationCopy`Check each device before retrying.`);
+          else setMessage(attestationCopy`Your approval wasn't saved. Try again or open details.`);
           setErrorDetails(cause instanceof Error ? cause.message : "Approval is unavailable.");
           await load().catch(() => {});
         }
@@ -166,6 +236,25 @@ export function AttestationVersionReview({
   );
 
   if (!available) return null;
+  const share = (review: Review) =>
+    !sharingError &&
+    activeTargets.length > 0 &&
+    review.eligible &&
+    (review.approvalState === "required" || review.approvalState === "approved") ? (
+      <div className="space-y-1">
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => void decide(review, "share")}
+        >
+          <T>Approve on paired devices</T>
+        </Button>
+        <p className="text-muted-foreground">
+          {activeTargets.map((d) => d.label + " · " + d.id.slice(0, 6)).join(", ")}
+        </p>
+      </div>
+    ) : null;
   const details = (review: Review) => (
     <div className="mt-2 space-y-2 text-muted-foreground">
       <p>{review.explanation}</p>
@@ -202,6 +291,7 @@ export function AttestationVersionReview({
           safe.
         </T>
       </p>
+      {review.approvalState === "approved" && share(review)}
       {review.approvalState === "approved" && (
         <Button
           size="sm"
@@ -258,9 +348,10 @@ export function AttestationVersionReview({
               disabled={busy || !review.eligible}
               onClick={() => void decide(review, "approve")}
             >
-              <T>Approve update</T>
+              {activeTargets.length ? <T>Approve here</T> : <T>Approve update</T>}
             </Button>
           )}
+          {share(review)}
           {review.eligible && (
             <p className="text-muted-foreground">
               <T>Your device will ask you to confirm your identity.</T>
@@ -284,6 +375,112 @@ export function AttestationVersionReview({
               {details(review)}
             </details>
           ))}
+        </div>
+      )}
+      {sharing && (linked || sharingError) && (
+        <div className="space-y-2 border-t border-border pt-3">
+          <h4 className="font-semibold">
+            <T>Paired devices</T>
+          </h4>
+          {sharingError ? (
+            <>
+              <p role="alert">
+                <T>Check your device lock and connection. Local approval is still available.</T>
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void manage({ action: "status" })}
+              >
+                <T>Try again</T>
+              </Button>
+            </>
+          ) : (
+            linked && (
+              <>
+                {linked.peers.map((peer) => (
+                  <div key={peer.id} className="flex flex-wrap items-center justify-between gap-1">
+                    <div>
+                      <p>
+                        {peer.label} · {peer.id.slice(0, 6)}
+                      </p>
+                      <p className="text-muted-foreground">
+                        {peer.ready ? <T>Ready</T> : <T>Waiting for device</T>}
+                      </p>
+                    </div>
+                    {removing === peer.id ? (
+                      <div className="flex gap-1">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => void manage({ action: "unpair", id: peer.id })}
+                        >
+                          <T>Unpair here</T>
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setRemoving(null)}>
+                          <T>Cancel</T>
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => setRemoving(peer.id)}
+                      >
+                        <T>Unpair…</T>
+                      </Button>
+                    )}
+                  </div>
+                ))}
+                {linked.pairing ? (
+                  <>
+                    <p>
+                      <T>Open Pair devices on both devices. Only trust matching codes.</T>
+                    </p>
+                    {linked.offers.map((peer) => (
+                      <div key={peer.id} className="space-y-2 rounded border p-2">
+                        <p>
+                          {peer.label} · {peer.id.slice(0, 6)}
+                        </p>
+                        <p className="whitespace-pre-line rounded bg-muted py-2 text-center font-mono text-sm select-text">
+                          {peer.code.replace(/^(.{19}) /, "$1\n")}
+                        </p>
+                        <Button
+                          size="sm"
+                          disabled={busy}
+                          onClick={() =>
+                            void manage({ action: "trust", id: peer.id, code: peer.code })
+                          }
+                        >
+                          <T>Codes match · Trust device</T>
+                        </Button>
+                      </div>
+                    ))}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => void manage({ action: "stop" })}
+                    >
+                      <T>Stop pairing</T>
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy || linked.peers.length >= 6}
+                    onClick={() => void manage({ action: "start" })}
+                  >
+                    <T>Pair devices</T>
+                  </Button>
+                )}
+              </>
+            )
+          )}
         </div>
       )}
       {errorDetails && (

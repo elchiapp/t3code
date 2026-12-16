@@ -1,12 +1,20 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Native certificate, device authentication and managed verifier lifecycle boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Native certificate, device authentication and managed verifier lifecycle boundary.
 import {
   AttestationVersionReview,
   DeviceVersionDecisionRecord,
   type AttestationRequest,
   type AttestationStatus,
+  type DeviceSharingRequest,
+  type DeviceSharingStatus,
   type AttestationVersionDecision,
 } from "@t3tools/contracts";
-import { createDeviceApprovalController } from "@t3tools/client-runtime/attestation";
+import { desktopKeys } from "./deviceKeys.ts";
+import * as NodeFS from "node:fs";
+import {
+  createDeviceApprovalController,
+  createDeviceSharing,
+  type DeviceApprovalOperations,
+} from "@t3tools/client-runtime/attestation";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -22,7 +30,6 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import { createManagedVerifierRuntime, readDevicePolicy } from "./verifierRuntime.ts";
 import * as NodeTls from "node:tls";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect Crypto cannot parse an X.509 public key.
 import * as NodeCrypto from "node:crypto";
 import * as Electron from "electron";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -79,6 +86,7 @@ export class DesktopAttestation extends Context.Service<
     readonly decideVersion: (
       request: AttestationVersionDecision,
     ) => Effect.Effect<"approved" | "revoked" | "cancelled">;
+    readonly deviceSharing: (command: DeviceSharingRequest) => Effect.Effect<DeviceSharingStatus>;
     readonly configureAuthentication: Effect.Effect<boolean>;
     readonly installConnectionGate: Effect.Effect<void>;
     readonly shutdown: Effect.Effect<void>;
@@ -199,68 +207,119 @@ const make = Effect.gen(function* () {
         window.value.webContents.send(Channels.ATTESTATION_VERSIONS_CHANGED_CHANNEL);
     });
   };
-  const approvals = createDeviceApprovalController(
-    {
-      review: async (origin) => {
-        const policy = await localPolicy();
-        if (!policy.allowedEnvironmentOrigins.includes(origin))
-          throw new Error("This environment has no trusted review policy.");
-        const snapshot = reviewSnapshot(
-          await publicJson(
-            policy.verifierOrigin + "/versions/review?origin=" + encodeURIComponent(origin),
-          ),
-        );
-        for (const review of snapshot.reviews) {
-          if (
-            review.origin !== origin ||
-            (review.component === "vm-firmware" &&
-              (review.targetOrigin !== policy.modelOrigin ||
-                (review.eligible && review.binding !== policy.tlsSpkiSha256))) ||
-            (review.component === "inference-release" &&
-              review.targetOrigin !== policy.inferenceOrigin)
-          )
-            throw new Error("The review belongs to another target or connection key.");
-        }
-        return snapshot.reviews;
-      },
-      authenticate: async (reason, review) => {
-        const window = await runPromise(windows.main);
-        if (Option.isNone(window) || window.value.isDestroyed()) return false;
-        const signal = new AbortController();
-        activeAuthentications.set(review.id, signal);
-        const file =
-          environment.platform === "win32" ? "t3-attestation-auth.exe" : "t3-attestation-auth";
-        const helperPath = environment.isPackaged
-          ? environment.path.join(environment.resourcesPath, "attestation-auth", file)
-          : environment.path.join(environment.rootDir, ".t3", "attestation-auth", file);
-        try {
-          return await authenticateDevice(reason, {
-            platform: environment.platform,
-            helperPath,
-            windowHandle: window.value.getNativeWindowHandle(),
-            signal: signal.signal,
-          });
-        } finally {
-          activeAuthentications.delete(review.id);
-        }
-      },
-      read: async () => {
-        const stored = await store.read();
-        if (stored !== null) return stored;
-        const policy = await localPolicy();
-        return decisionSnapshot(await publicJson(policy.verifierOrigin + "/versions/decisions"))
-          .decisions;
-      },
-      write: store.write,
-      invalidate,
+  const operations: DeviceApprovalOperations = {
+    review: async (origin) => {
+      const policy = await localPolicy();
+      if (!policy.allowedEnvironmentOrigins.includes(origin))
+        throw new Error("This environment has no trusted review policy.");
+      const snapshot = reviewSnapshot(
+        await publicJson(
+          policy.verifierOrigin + "/versions/review?origin=" + encodeURIComponent(origin),
+        ),
+      );
+      for (const review of snapshot.reviews) {
+        if (
+          review.origin !== origin ||
+          (review.component === "vm-firmware" &&
+            (review.targetOrigin !== policy.modelOrigin ||
+              (review.eligible && review.binding !== policy.tlsSpkiSha256))) ||
+          (review.component === "inference-release" &&
+            review.targetOrigin !== policy.inferenceOrigin)
+        )
+          throw new Error("The review belongs to another target or connection key.");
+      }
+      return snapshot.reviews;
     },
-    Date.now,
-    newId,
-  );
+    authenticate: async (reason, review) => {
+      const window = await runPromise(windows.main);
+      if (Option.isNone(window) || window.value.isDestroyed()) return false;
+      const signal = new AbortController();
+      activeAuthentications.set(review.id, signal);
+      const file =
+        environment.platform === "win32" ? "t3-attestation-auth.exe" : "t3-attestation-auth";
+      const helperPath = environment.isPackaged
+        ? environment.path.join(environment.resourcesPath, "attestation-auth", file)
+        : environment.path.join(environment.rootDir, ".t3", "attestation-auth", file);
+      try {
+        return await authenticateDevice(reason, {
+          platform: environment.platform,
+          helperPath,
+          windowHandle: window.value.getNativeWindowHandle(),
+          signal: signal.signal,
+        });
+      } finally {
+        activeAuthentications.delete(review.id);
+      }
+    },
+    read: async () => {
+      const stored = await store.read();
+      if (stored !== null) return stored;
+      const policy = await localPolicy();
+      return decisionSnapshot(await publicJson(policy.verifierOrigin + "/versions/decisions"))
+        .decisions;
+    },
+    write: store.write,
+    invalidate,
+  };
+  const approvals = createDeviceApprovalController(operations, Date.now, newId);
+  const macOrLinux =
+    environment.platform === "darwin" || environment.platform === "linux"
+      ? environment.platform
+      : undefined;
+  const sharing =
+    macOrLinux && environment.isPackaged
+      ? createDeviceSharing({
+          ...operations,
+          take: approvals.takeForSharing,
+          now: Date.now,
+          keys: desktopKeys(
+            macOrLinux,
+            environment.resourcesPath,
+            environment.path.join(environment.appDataDirectory, "T3 Attested"),
+            NodeFS.existsSync(
+              environment.path.join(environment.resourcesPath, "t3-attested-launch.json"),
+            ),
+          ),
+          policy: async () => {
+            const active = decodeDevicePolicy(await services.readPolicy());
+            const origin = active.allowedEnvironmentOrigins.find(
+              (url) =>
+                new URL(url).protocol === "https:" &&
+                new URL(url).hostname === new URL(active.modelOrigin).hostname,
+            );
+            if (!origin || !active.tlsSpkiSha256)
+              throw new Error("Missing device verification policy.");
+            return {
+              origin,
+              modelOrigin: active.modelOrigin,
+              tlsSpkiSha256: active.tlsSpkiSha256,
+              inferenceOrigin: active.inferenceOrigin,
+            };
+          },
+          invalidate: () => {
+            invalidate();
+            void localPolicy()
+              .then((p) => services.refresh(p.verifierOrigin))
+              .catch(() => {});
+          },
+        })
+      : undefined;
   return DesktopAttestation.of({
-    shutdown: Effect.sync(() => runtime.stop()),
+    shutdown: Effect.sync(() => {
+      sharing?.stop();
+      runtime.stop();
+    }),
+    deviceSharing: Effect.fn("DesktopAttestation.deviceSharing")((command: DeviceSharingRequest) =>
+      Effect.promise(async () => {
+        if (!sharing) throw new Error("Use an installed Mac or Linux desktop client.");
+        return sharing.run(command);
+      }),
+    ),
     installConnectionGate: Effect.sync(() => {
-      Electron.app.once("will-quit", () => runtime.stop());
+      Electron.app.once("will-quit", () => {
+        sharing?.stop();
+        runtime.stop();
+      });
       void services
         .readPolicy()
         .then((raw) => {
@@ -321,7 +380,10 @@ const make = Effect.gen(function* () {
     decideVersion: Effect.fn("DesktopAttestation.decideVersion")(
       (request: AttestationVersionDecision) => {
         if (request.action === "cancel") activeAuthentications.get(request.reviewId)?.abort();
-        return Effect.promise(() => approvals.decide(request.reviewId, request.action));
+        const decide = () => approvals.decide(request.reviewId, request.action);
+        return Effect.promise(() =>
+          sharing && request.action !== "cancel" ? sharing.exclusive(decide) : decide(),
+        );
       },
     ),
   });

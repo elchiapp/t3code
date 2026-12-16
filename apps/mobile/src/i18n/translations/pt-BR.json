@@ -14207,5 +14207,19 @@
   "fb09da8aae088a71": "Required platform and inference checks passed. Full VM verification is incomplete.",
   "bf67a7165aa3e8e8": "Inference proxy and endpoint checks passed. This environment is not attested.",
   "86fabb28659cbc69": "Continue where you left off.",
-  "07022d0c39964d56": "Could not retry this thread."
+  "07022d0c39964d56": "Could not retry this thread.",
+  "262b36d9461defe6": "Aprovado aqui. Mantenha o T3 aberto nos dois dispositivos e confira o escudo do destinatário.",
+  "e436f30ff4a7ef65": "Confira cada dispositivo antes de tentar novamente.",
+  "dcb244526342a579": "Aprovar nos dispositivos emparelhados",
+  "a22514f7ac9ea5c9": "Aprovar aqui",
+  "f0ee77ddc08ec6ea": "Desemparelhar aqui",
+  "aacdc98713ac0c02": "Desemparelhar…",
+  "201a1cdd1f56bc99": "Códigos iguais · Confiar",
+  "1471cdd07665eeec": "Parar emparelhamento",
+  "987745336655ee00": "Emparelhar dispositivos",
+  "ad8d8672cd043f3f": "Dispositivos emparelhados",
+  "5ad16b633cdd89b9": "Verifique o bloqueio e a conexão. Você ainda pode aprovar localmente.",
+  "a697d09d9d25dd04": "Pronto",
+  "1676d8afd761d964": "Aguardando dispositivo",
+  "22c1fd9f6c6cada0": "Abra Emparelhar dispositivos nos dois aparelhos. Confie apenas se os códigos forem iguais."
 }

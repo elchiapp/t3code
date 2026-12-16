@@ -1,10 +1,12 @@
 import type {
   AttestationVersionReview,
   AttestationVersionDecision,
+  DeviceSharing,
   DesktopBridge,
 } from "@t3tools/contracts";
 
 export interface DeviceVersionOperations {
+  readonly deviceSharing?: DeviceSharing;
   readonly review: (origin: string) => Promise<ReadonlyArray<AttestationVersionReview>>;
   readonly decide: (
     decision: AttestationVersionDecision,
@@ -18,11 +20,24 @@ function desktopBridge(): DesktopBridge | undefined {
   return (globalThis as { window?: { desktopBridge?: DesktopBridge } }).window?.desktopBridge;
 }
 
+export function deviceSharing(): DeviceSharing | undefined {
+  if (registered) return registered.deviceSharing;
+  return desktopBridge()?.deviceSharing;
+}
+
+export async function shareVersion(reviewId: string, targets: readonly string[]) {
+  const owner = pending.get(reviewId);
+  if (!owner?.deviceSharing) throw new Error("Review this version again.");
+  pending.delete(reviewId);
+  return owner.deviceSharing({ action: "share", reviewId, targets });
+}
+
 function operations(): DeviceVersionOperations | undefined {
   if (registered) return registered;
   const bridge = desktopBridge();
   if (!bridge?.getAttestationVersionReviews || !bridge.decideAttestationVersion) return undefined;
   return {
+    ...(bridge.deviceSharing ? { deviceSharing: bridge.deviceSharing } : {}),
     review: (origin) => bridge.getAttestationVersionReviews!({ origin, refresh: true }),
     decide: (decision) => bridge.decideAttestationVersion!(decision),
   };

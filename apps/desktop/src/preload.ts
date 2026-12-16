@@ -115,6 +115,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.GET_ATTESTATION_VERSION_REVIEWS_CHANNEL, request),
   decideAttestationVersion: (decision) =>
     ipcRenderer.invoke(IpcChannels.DECIDE_ATTESTATION_VERSION_CHANNEL, decision),
+  ...(clientPlatform === "darwin" || clientPlatform === "linux"
+    ? {
+        deviceSharing: (command: import("@t3tools/contracts").DeviceSharingRequest) =>
+          ipcRenderer.invoke(IpcChannels.DEVICE_SHARING_CHANNEL, command),
+      }
+    : {}),
   configureAttestationAuthentication: () =>
     ipcRenderer.invoke(IpcChannels.CONFIGURE_ATTESTATION_AUTHENTICATION_CHANNEL),
   onAttestationVersionsChanged: (listener) => {

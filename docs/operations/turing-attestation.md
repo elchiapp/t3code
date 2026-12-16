@@ -145,11 +145,38 @@ reviews. **View changes**, **View source** and **Proof details** show the availa
 signed metadata and source links. An absent exact source mapping is stated
 explicitly. A publisher signature does not establish that a change is safe.
 
-**Approve exact build** requires device authentication and fresh matching
-evidence. It saves only that fingerprint on this device. It does not install
-firmware, approve future builds or change another device's approvals.
-**Revoke approval** removes trust in that exact build and invalidates current
-verification. Closing a pending review cancels approval.
+**Approve update** confirms the exact fingerprint locally after authentication and
+a fresh check. This does not install firmware or approve future builds. **Revoke
+approval** removes trust on this device. A pending review is cancelled when
+closed, but a decision already in the system authentication prompt can finish.
+
+### Approve from a paired device
+
+Use an installed T3 Attested client on macOS, Linux desktop, iOS or Android 11
+or later. Connect both clients to the same configured HTTPS environment. The
+server and clients must support device approval exchange. Linux requires a
+protected system keyring and the T3 Polkit policy. Keep T3 open on both devices.
+
+Open the verification shield for that environment. Under **Approved versions**
+(or directly in the pending review), select **Pair devices** on each device.
+Compare all eight groups on the two screens. Stop if they differ. Confirm
+**Codes match · Trust device** and authenticate on each device. Pair each
+additional device directly. Pairing for server access does not confer this trust.
+
+Select **Approve here** for a local decision, or check the recipients listed
+under **Approve on paired devices** and authenticate once for those devices
+and this one. Only ready devices are included. Each recipient must verify the
+exact release against its own current evidence. Confirm the result on its shield.
+If delivery expires after five minutes, expand the saved version and try again.
+Local revocations take priority. **Unpair here** stops acceptance on this device.
+Unpair on each side to disconnect in both directions. Saved decisions remain.
+
+Only authenticated clients with operation access can exchange public pairing
+material, challenges and signed decisions on the T3 connection. The server
+keeps short-lived frames in memory and has no signing or approval authority.
+Each device pins the peer key after code comparison, checks a signed enrollment,
+and consumes a local single-use challenge for each approved component.
+No separate application or cloud storage account is required.
 
 macOS uses device-owner authentication, Windows uses Windows Hello, and mobile
 uses the system biometric or device-credential prompt. Linux uses Polkit; the

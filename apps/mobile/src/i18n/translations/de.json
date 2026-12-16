@@ -14261,5 +14261,19 @@
   "fb09da8aae088a71": "Required platform and inference checks passed. Full VM verification is incomplete.",
   "bf67a7165aa3e8e8": "Inference proxy and endpoint checks passed. This environment is not attested.",
   "86fabb28659cbc69": "Continue where you left off.",
-  "07022d0c39964d56": "Could not retry this thread."
+  "07022d0c39964d56": "Could not retry this thread.",
+  "262b36d9461defe6": "Hier freigegeben. Lass T3 auf beiden Geräten geöffnet und prüfe das Schild auf dem anderen Gerät.",
+  "e436f30ff4a7ef65": "Prüfe vor dem nächsten Versuch jedes Gerät.",
+  "dcb244526342a579": "Auf gekoppelten Geräten freigeben",
+  "a22514f7ac9ea5c9": "Hier freigeben",
+  "f0ee77ddc08ec6ea": "Hier entkoppeln",
+  "aacdc98713ac0c02": "Entkoppeln…",
+  "201a1cdd1f56bc99": "Codes stimmen überein · Gerät vertrauen",
+  "1471cdd07665eeec": "Kopplung beenden",
+  "987745336655ee00": "Geräte koppeln",
+  "ad8d8672cd043f3f": "Gekoppelte Geräte",
+  "5ad16b633cdd89b9": "Prüfe Gerätesperre und Verbindung. Lokale Freigaben sind weiterhin möglich.",
+  "a697d09d9d25dd04": "Bereit",
+  "1676d8afd761d964": "Warte auf Gerät",
+  "22c1fd9f6c6cada0": "Öffne „Geräte koppeln“ auf beiden Geräten. Vertraue nur übereinstimmenden Codes."
 }

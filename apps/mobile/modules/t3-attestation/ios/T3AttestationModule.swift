@@ -13,6 +13,15 @@ public final class T3AttestationModule: Module {
     Function("transportProtected") { () -> Bool in
       T3AttestationTransportReady()
     }
+    AsyncFunction("approvalKey") { (create: Bool) throws -> String in
+      try T3ApprovalKey.publicKey(create: create)
+    }
+    AsyncFunction("signApproval") { (text: String, reason: String) throws -> String in
+      try T3ApprovalKey.sign(text, reason: reason)
+    }
+    AsyncFunction("verifyApproval") { (key: String, text: String, signature: String) -> Bool in
+      T3ApprovalKey.verify(key, text, signature)
+    }
     AsyncFunction("authenticateOwner") { (reason: String, promise: Promise) in
       guard !reason.isEmpty && reason.count <= 512 else {
         promise.resolve(false)

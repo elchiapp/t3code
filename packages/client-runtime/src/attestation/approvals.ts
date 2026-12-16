@@ -45,6 +45,18 @@ export function createDeviceApprovalController(
       }
       return issued;
     },
+    takeForSharing(reviewId: string) {
+      const review = pending.get(reviewId);
+      pending.delete(reviewId);
+      if (
+        !review ||
+        !review.eligible ||
+        review.expiresAt <= now() ||
+        (review.approvalState !== "approved" && review.approvalState !== "required")
+      )
+        throw new Error("Review this exact version again before sharing approval.");
+      return review;
+    },
     decide(
       reviewId: string,
       action: "approve" | "revoke" | "cancel",

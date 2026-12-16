@@ -45,6 +45,52 @@ class T3AttestationModule : Module() {
     }
     Function("policy") { policy.toString() }
     Function("transportProtected") { ready }
+    AsyncFunction("approvalKey") { create: Boolean -> ApprovalKey.publicKey(create) }
+    AsyncFunction("verifyApproval") { key: String, text: String, signature: String ->
+      ApprovalKey.verify(key, text, signature)
+    }
+    AsyncFunction("signApproval") { text: String, reason: String, promise: Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+        !text.startsWith("[\"T3 paired approvals v2\",") || text.length > 4096 ||
+        reason.isBlank() || reason.length > 512) {
+        promise.resolve(null)
+      } else activity.runOnUiThread {
+        if (authentication != null || credentialPromise != null || activity.isFinishing || activity.isDestroyed) {
+          promise.resolve(null)
+          return@runOnUiThread
+        }
+        val cancel = CancellationSignal()
+        authentication = cancel
+        try {
+          val signer = BiometricPrompt.CryptoObject(ApprovalKey.signer())
+          val prompt = BiometricPrompt.Builder(activity)
+            .setTitle("T3 device approval")
+            .setDescription(reason)
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or
+              BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+            .setConfirmationRequired(true).build()
+          prompt.authenticate(signer, cancel, activity.mainExecutor,
+            object : BiometricPrompt.AuthenticationCallback() {
+              override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                val valid = authentication === cancel && !cancel.isCanceled
+                if (authentication === cancel) authentication = null
+                val signature = if (valid) runCatching {
+                  ApprovalKey.sign(requireNotNull(result.cryptoObject),text)
+                }.getOrNull() else null
+                promise.resolve(signature)
+              }
+              override fun onAuthenticationError(code: Int, message: CharSequence) {
+                if (authentication === cancel) authentication = null
+                promise.resolve(null)
+              }
+            })
+        } catch (_: Exception) {
+          if (authentication === cancel) authentication = null
+          promise.resolve(null)
+        }
+      }
+    }
     AsyncFunction("authenticateOwner") { reason: String, promise: Promise ->
       val activity = appContext.currentActivity
       if (activity == null || reason.isBlank() || reason.length > 512) {

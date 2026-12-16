@@ -22298,5 +22298,19 @@
   "8e172965a57a4524": "Retrying succeeds only after the attestation check passes. Review the new version here; approving it needs your system authentication.",
   "3c5fc7d31968bf44": "Retrying succeeds only after the attestation check passes. Review the pending update in T3 Attested on",
   "3be2db9614819b76": "Required checks passed. The owner approves each message",
-  "6e7a108f7c46dee0": "Title not generated. Open the thread for details and to retry."
+  "6e7a108f7c46dee0": "Title not generated. Open the thread for details and to retry.",
+  "262b36d9461defe6": "이 기기에서 승인했습니다. 두 기기에서 T3를 열어 두고 수신 기기의 방패를 확인하세요.",
+  "e436f30ff4a7ef65": "다시 시도하기 전에 각 기기를 확인하세요.",
+  "62c90d1860f6321f": "페어링한 기기에서 승인",
+  "b0461cda7f57b459": "여기에서 승인",
+  "ad8d8672cd043f3f": "페어링된 기기",
+  "5ad16b633cdd89b9": "잠금 및 연결을 확인하세요. 이 기기에서는 계속 승인할 수 있습니다.",
+  "a697d09d9d25dd04": "준비됨",
+  "1676d8afd761d964": "기기 대기 중",
+  "84b217ee1fe0f222": "여기서 페어링 해제",
+  "0f0d6d798c05350e": "페어링 해제…",
+  "22c1fd9f6c6cada0": "두 기기에서 기기 페어링을 열고 코드가 일치할 때만 신뢰하세요.",
+  "744788cc5401bfa6": "코드 일치 · 기기 신뢰",
+  "b13f28263829e3c5": "페어링 중지",
+  "f0749dbc71759da0": "기기 페어링"
 }

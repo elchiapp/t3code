@@ -364,7 +364,7 @@ publicHoistPattern:
   - "@cursor/sdk-*"
 
 minimumReleaseAgeExclude:
-  - "electron@45.8.1"
+  - "electron@45.8.2"
   - "@legendapp/list@3.9.0"
   - "@effect/tsgo-darwin-arm64@0.76.2"
   - "@effect/tsgo-darwin-x64@0.76.2"

@@ -29,6 +29,16 @@ export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean
   );
 }
 
+// Skip the whole row before grouping so a control message cannot take the final reply's actions.
+export function turnItemIsBrowserCompletion(item: OrchestrationV2TurnItem): boolean {
+  return (
+    item.type === "assistant_message" &&
+    !item.streaming &&
+    !item.attachments?.length &&
+    /^ {0,3}::browser-complete\{title="(?:[^"\\\r\n]|\\.)+"\}\s*$/.test(item.text)
+  );
+}
+
 export function workspacePreparationRetryRunIds(
   runs: ReadonlyArray<
     Pick<OrchestrationV2Run, "id" | "status" | "startedAt" | "workspacePreparation">

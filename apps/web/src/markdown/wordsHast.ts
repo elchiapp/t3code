@@ -73,7 +73,12 @@ export interface WordsHastOptions {
   readonly extensions: MarkdownExtensions;
 }
 
-const CODEX_DIRECTIVES = ["codex-file-citation", "codex-followup", "artifact-template"];
+const CODEX_DIRECTIVES = [
+  "codex-file-citation",
+  "codex-followup",
+  "artifact-template",
+  "browser-complete",
+];
 
 const RAW_HEADING = /<h[12][\s/>]/i;
 const HEADING = /^h[1-6]$/;
@@ -634,6 +639,17 @@ function codexDirective(node: Element, walk: Walk, inLink: boolean): ElementCont
   if (name === "codex-followup") {
     if (!attributes.prompt?.trim() || !node.children.map(textOf).join("").trim()) return asText();
     return { type: "element", tagName: "span", properties: {}, children: node.children };
+  }
+  if (name === "browser-complete") {
+    const { userMessage, inert, changeRequest } = walk.options.extensions;
+    return !userMessage &&
+      !inert &&
+      !changeRequest &&
+      node.tagName === "div" &&
+      attributes.title?.trim() &&
+      !textOf(node)
+      ? { type: "text", value: "" }
+      : asText();
   }
   const template = resolveCodexArtifactTemplate(attributes);
   if (!template) return asText();
@@ -1503,6 +1519,8 @@ export interface CodexDirectiveSource {
   readonly label: string;
   /** Inside a link, where a file citation stays text. */
   readonly inLink: boolean;
+  /** Written on its own line as `::name`, not inline. */
+  readonly leaf: boolean;
 }
 
 /** The Codex directives in `markdown`, as Words reads them. */
@@ -1523,6 +1541,7 @@ export function codexDirectiveSources(markdown: string): CodexDirectiveSource[] 
           end: end.offset!,
           label: hasLabel ? directiveLabel(markdown, child) : "",
           inLink,
+          leaf: child.tagName === "div",
         });
         if (name === "codex-followup" && (!hasLabel || !attributes.prompt?.trim())) continue;
       }

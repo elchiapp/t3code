@@ -702,7 +702,13 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     },
     [mentionTarget, openLink, navigation, threadRef],
   );
-  const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
+  const text = useMemo(
+    () =>
+      renderCodexInlineDirectivesAsMarkdown(props.text, {
+        userMessage: props.variant === "userBubble",
+      }),
+    [props.text, props.variant],
+  );
   // A streaming message keeps the default menus until it settles, so a tick does not rescan it.
   const linkMenusJson = useMemo(
     () =>

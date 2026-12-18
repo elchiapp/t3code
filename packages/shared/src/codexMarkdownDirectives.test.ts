@@ -151,3 +151,28 @@ describe("directive copy adapter", () => {
     );
   });
 });
+
+describe("browser-complete directive", () => {
+  const BROWSER_COMPLETE = '::browser-complete{title="Checked rebuild options"}';
+
+  it("drops the standalone marker but keeps inline and fenced text", () => {
+    const markdown = `Done.\n\n${BROWSER_COMPLETE}\n\nAfter.`;
+    expect(splitCodexArtifactTemplateMarkdown(markdown)).toEqual([
+      { kind: "markdown", markdown, sourceOffset: 0 },
+    ]);
+    expect(renderCodexInlineDirectivesAsMarkdown(markdown)).toBe("Done.\n\n\n\nAfter.");
+    expect(renderCodexDirectivesForCopy(markdown)).toBe("Done.\n\n\n\nAfter.");
+
+    expect(renderCodexInlineDirectivesAsMarkdown(BROWSER_COMPLETE, { userMessage: true })).toBe(
+      BROWSER_COMPLETE,
+    );
+    expect(renderCodexDirectivesForCopy("::browser-complete")).toBe("::browser-complete");
+    const inline = 'See :browser-complete{title="x"} here.';
+    expect(renderCodexDirectivesForCopy(inline)).toBe(inline);
+    const fenced = `\`\`\`\n${BROWSER_COMPLETE}\n\`\`\``;
+    expect(renderCodexDirectivesForCopy(fenced)).toBe(fenced);
+    expect(splitCodexArtifactTemplateMarkdown(fenced)).toEqual([
+      { kind: "markdown", markdown: fenced, sourceOffset: 0 },
+    ]);
+  });
+});

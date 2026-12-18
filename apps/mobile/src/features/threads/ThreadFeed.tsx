@@ -135,6 +135,7 @@ import {
   viewedImageMarkdownSource,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
+  renderCodexDirectivesForCopy,
   renderCodexInlineDirectivesAsMarkdown,
   splitCodexArtifactTemplateMarkdown,
 } from "@t3tools/shared/codexMarkdownDirectives";
@@ -1625,11 +1626,12 @@ function AssistantMarkdownBlocks(props: {
           />
         );
       }
-      if (segment.markdown.trim().length === 0) return null;
+      const markdown = renderCodexInlineDirectivesAsMarkdown(
+        withReferenceDefinitions(segment.markdown, definitions),
+      );
+      if (markdown.trim().length === 0) return null;
       const markdownProps = {
-        markdown: renderCodexInlineDirectivesAsMarkdown(
-          withReferenceDefinitions(segment.markdown, definitions),
-        ),
+        markdown,
         skills: props.skills,
         models: props.models,
         textStyle: props.markdownStyles.nativeTextStyle,
@@ -2877,7 +2879,7 @@ function renderFeedEntry(
           <View className="mt-1 flex-row items-center gap-1">
             <CopyTextButton
               accessibilityLabel={m(msg("Copy message"))}
-              text={renderedText}
+              text={renderCodexDirectivesForCopy(renderedText)}
               onBeforeCopy={props.onCancelPendingWorkRowCopy}
               tintColor={iconSubtleColor}
               buttonSize={props.replyActionSize.button}

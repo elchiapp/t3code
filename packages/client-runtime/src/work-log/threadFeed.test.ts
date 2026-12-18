@@ -618,6 +618,19 @@ function assistantMessage(updatedAt = "2026-06-20T00:00:03.000Z") {
 }
 
 describe("buildThreadFeed", () => {
+  it("omits a browser completion row while keeping the user example and reply", () => {
+    const text = '::browser-complete{title="Verified the empty desktop start"}';
+    const feed = buildThreadFeed([
+      projected({ ...userMessage(), text }, 0),
+      projected({ ...assistantMessage(), messageId: MessageId.make("progress"), text }, 1),
+      projected(assistantMessage(), 2),
+    ]);
+    expect(feed).toMatchObject([
+      { type: "message", message: { role: "user", text } },
+      { type: "message", message: { role: "assistant", text: "Done" } },
+    ]);
+  });
+
   it("hides a withdrawn reply after its replacement completes", () => {
     const reply = assistantMessage();
     const withdrawn: OrchestrationV2TurnItem = {

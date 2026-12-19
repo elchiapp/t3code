@@ -26,6 +26,42 @@ if [ "${T3_RECOVERY_SYNC:-}" = 1 ]; then
     done
     echo "$host iCloud copy checked $(date -u '+%FT%TZ')"
   done
+  # Keep other machines' ciphertext even when files disappear from iCloud.
+  # The Air already pulls turing-cloud directly into its private out directory.
+  dataless() {
+    /bin/ls -ldO "$1" 2>/dev/null | /usr/bin/grep -q 'dataless'
+  }
+  download() {
+    if dataless "$1"; then
+      /usr/bin/brctl download "$1"
+    fi
+  }
+  wait_for_download() {
+    local attempt
+    for attempt in {1..30}; do
+      if ! dataless "$1"; then return 0; fi
+      sleep 2
+    done
+    echo "iCloud download pending. The next sync will retry." >&2
+    return 1
+  }
+  if [ -f "$root/air" ]; then
+    peers=(macbook-pro)
+  else
+    peers=(macbook-air turing-cloud)
+  fi
+  for peer in "${peers[@]}"; do
+    src="$dest/$peer"
+    mirror="$root/replicas/$peer"
+    [ -d "$src" ] && [ ! -L "$src" ] || continue
+    download "$src"
+    wait_for_download "$src"
+    [ -d "$src/attachments" ] && [ ! -L "$src/attachments" ] || continue
+    download "$src/attachments"
+    wait_for_download "$src/attachments"
+    "$node" replica.mjs "$src" "$mirror"
+    echo "$peer local replica checked $(date -u '+%FT%TZ')"
+  done
   exit 0
 fi
 if [ -f "$root/air" ]; then

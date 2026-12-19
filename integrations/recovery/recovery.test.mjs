@@ -1,3 +1,4 @@
+import * as NodeChildProcess from "node:child_process";
 import * as NodeTest from "node:test";
 const { test } = NodeTest;
 import * as NodeAssert from "node:assert/strict";
@@ -89,4 +90,33 @@ test("a fresh client can recover long history and files when the source is gone"
   await assert.rejects(openArchive(original, await generateIdentity()));
   original[original.length - 1] ^= 1;
   await assert.rejects(openArchive(original, key));
+});
+
+test("a local replica survives synced deletion and rejects an invalid attachment", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "t3-replica-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { key, args, location } = await fixture(root, 12);
+  await backup(args);
+  const mirror = join(root, "copy");
+  const sync = () =>
+    NodeChildProcess.spawnSync(process.execPath, [
+      join(import.meta.dirname, "replica.mjs"),
+      location,
+      mirror,
+    ]);
+  assert.equal(sync().status, 0);
+  const archive = join(mirror, "Conversations.age");
+  const before = readFileSync(archive);
+  const objects = join(location, "attachments");
+  const [attachment] = readdirSync(objects);
+  rmSync(join(objects, attachment));
+  rmSync(join(location, "Conversations.age"));
+  assert.equal(sync().status, 0);
+  assert.deepEqual(readFileSync(archive), before);
+  const blob = readFileSync(join(mirror, "attachments", attachment));
+  assert.equal(Buffer.from(await openBytes(blob, key)).toString(), "sample");
+  writeFileSync(join(objects, "0".repeat(64) + ".age"), "broken");
+  assert.notEqual(sync().status, 0);
+  assert.deepEqual(readdirSync(join(mirror, "attachments")), [attachment]);
+  assert.equal((await openArchive(before, key)).threads[0].messages.length, 12);
 });

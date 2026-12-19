@@ -5,6 +5,8 @@ base="$HOME/Library/Application Support/T3 Attested Recovery"
 label=net.marco.t3-conversation-recovery
 job="$HOME/Library/LaunchAgents/$label.sync.plist"
 domain="gui/$(id -u)"
+cp replica.mjs "$base/replica.mjs.next"
+mv "$base/replica.mjs.next" "$base/replica.mjs"
 cp run.sh "$base/run.sh.next"
 mv "$base/run.sh.next" "$base/run.sh"
 cp "$base/job.plist" "$base/sync.plist"

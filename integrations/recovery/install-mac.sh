@@ -13,7 +13,7 @@ case "$1" in
 esac
 printf '%s\n' "$2" > "$base/node.path"
 bin="$base/T3 Conversation Recovery"
-cp run.sh pull.sh "$base/"
+cp run.sh pull.sh replica.mjs "$base/"
 clang -Wall -Os launcher.c -o "$bin.next"
 codesign --force --sign - --identifier net.marco.t3-conversation-recovery "$bin.next"
 clang -fobjc-arc -framework AppKit icon.m -o "$base/set-icon"
@@ -40,7 +40,9 @@ done
 domain="gui/$(id -u)"
 if [ -e "$plist" ]; then
   cmp -s "$base/job.plist" "$plist" || { echo "Conflicting launch agent"; exit 1; }
-  if launchctl print "$domain/$label" >/dev/null 2>&1; then exit 0; fi
+  if launchctl print "$domain/$label" >/dev/null 2>&1; then
+    exec /bin/bash install-sync.sh
+  fi
 fi
 cp "$base/job.plist" "$plist"
 launchctl bootstrap "$domain" "$plist"

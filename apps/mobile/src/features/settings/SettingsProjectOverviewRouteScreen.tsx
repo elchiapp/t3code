@@ -1,3 +1,4 @@
+import { RestoreConversation } from "./RestoreConversation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { T, useGT, plural, part } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -428,6 +429,11 @@ function ProjectOverviewContent(props: {
               <Text className="text-sm leading-normal text-foreground-muted" selectable>
                 {member.workspaceRoot}
               </Text>
+              <RestoreConversation
+                environmentId={member.environmentId}
+                projectId={member.id}
+                destination={environment?.label ?? member.workspaceRoot}
+              />
               {props.members.length > 1 || props.hasOtherMembers ? (
                 <RemoveCheckoutAction
                   member={member}

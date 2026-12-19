@@ -1,6 +1,9 @@
 import {
   CommandId,
-  type EnvironmentId,
+  EnvironmentId,
+  DEFAULT_MODEL,
+  ProviderInstanceId,
+  ThreadRestoreInput,
   isMovedThreadId,
   linkOriginIsFenced,
   MessageId,
@@ -14,10 +17,12 @@ import {
   type ThreadGroup,
   type ThreadHandoffOption,
   type ThreadHandoffProjectChoice,
-  type ThreadId,
+  ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
+import * as Hex from "effect/encoding/Hex";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -26,6 +31,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
@@ -36,6 +42,7 @@ import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
+import * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
@@ -66,6 +73,12 @@ type HandoffState = OrchestrationV2ThreadHandoff["state"];
 export class ThreadHandoff extends Context.Service<
   ThreadHandoff,
   {
+    readonly restore: (
+      input: ThreadRestoreInput,
+    ) => Effect.Effect<
+      { readonly threadId: ThreadId; readonly created: boolean },
+      ThreadHandoffError
+    >;
     /** Where the thread can go: linked environments with a project of its repository. */
     readonly options: (
       threadId: ThreadId,
@@ -187,11 +200,15 @@ const reportMessages = (summary: string, sections: ReadonlyArray<string>) => {
   return reports;
 };
 
+const encodeRestore = Schema.encodeEffect(Schema.fromJsonString(ThreadRestoreInput));
+
 const make = Effect.gen(function* () {
   const handoffs = yield* Scope.Scope;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
+  const imports = yield* ThreadImportService.ThreadImportService;
+  const digest = yield* Digest.Digest;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
@@ -1313,7 +1330,81 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return ThreadHandoff.of({ options, propose, start, cancel, adopt, start_, settle });
+  // Archive contents are untrusted. Restore only speech into a new, idle thread.
+  // Never inherit a link, a working directory, an agent session, or authority from the source.
+  const restore: ThreadHandoff["Service"]["restore"] = Effect.fn("ThreadHandoff.restore")(
+    function* (input) {
+      const project = yield* projects.getById(input.projectId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.mapError(
+          (cause) =>
+            new ThreadHandoffError({
+              reason: "failed",
+              message: "Could not load the destination project.",
+              cause,
+            }),
+        ),
+      );
+      if (!project || project.deletedAt !== null) {
+        return yield* new ThreadHandoffError({
+          reason: "project_required",
+          message: "Choose an existing project for this conversation.",
+        });
+      }
+      if (input.messages.some((message) => Option.isNone(DateTime.make(message.createdAt)))) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: "The backup contains an invalid message date.",
+        });
+      }
+      const encoded = yield* encodeRestore(input).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ThreadHandoffError({
+              reason: "refused",
+              message: "The saved conversation is invalid.",
+              cause,
+            }),
+        ),
+      );
+      const bytes = new TextEncoder().encode(encoded);
+      if (bytes.byteLength > 8 * 1024 * 1024) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message:
+            "This conversation exceeds the 8 MB import limit. The full transcript is available in the archive.",
+        });
+      }
+      const fingerprint = yield* digest
+        .digest(Digest.sha256, bytes)
+        .pipe(Effect.map(Hex.encode), Effect.orDie);
+      const result = yield* imports
+        .importThread({
+          source: {
+            environmentId: EnvironmentId.make("archive:" + input.sourceId),
+            threadId: ThreadId.make(input.originalId),
+            handoffId: "recovery:" + fingerprint,
+          },
+          title: input.title,
+          projectId: input.projectId,
+          messages: input.messages,
+          modelSelection: project.defaultModelSelection ?? {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: DEFAULT_MODEL,
+          },
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          linkOrigin: undefined,
+        })
+        .pipe(
+          Effect.mapError(
+            (error) => new ThreadHandoffError({ reason: "failed", message: error.message }),
+          ),
+        );
+      return { threadId: result.threadId, created: result.created };
+    },
+  );
+  return ThreadHandoff.of({ options, propose, start, cancel, adopt, restore, start_, settle });
 });
 
 export const layer = Layer.effect(ThreadHandoff, make);

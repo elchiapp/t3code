@@ -18,6 +18,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Context from "effect/Context";
@@ -396,6 +397,7 @@ const makeLaptop = (
             }),
           ).pipe(Layer.provide(Layer.succeedContext(core)));
     const layerHere = ThreadHandoff.layer.pipe(
+      Layer.provide(ThreadImportService.layer),
       Layer.provideMerge(forwarding),
       Layer.provide(handoffGit),
       Layer.provide(
@@ -513,6 +515,44 @@ const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId
         (run) => !["queued", "starting", "running", "waiting", "preparing"].includes(run.status),
       ),
   );
+
+it.live("restores a long conversation once without an origin server or any provider run", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const target = yield* makeLaptop("/recovery", turns);
+      const input = {
+        projectId: ProjectId.make("project:laptop"),
+        sourceId: "12345678-1234-4234-8234-123456789abc",
+        originalId: "lost-server",
+        title: "Recovered",
+        messages: Array.from({ length: 2050 }, (_, i) => ({
+          role: i % 2 === 0 ? ("user" as const) : ("assistant" as const),
+          createdAt: DateTime.formatIso(DateTime.makeUnsafe(1700000000000 + i)),
+          text: "message " + i,
+        })),
+      };
+      const first = yield* target.handoff.restore(input);
+      const second = yield* target.handoff.restore(input);
+      expect(first.created).toBe(true);
+      expect(second).toEqual({ ...first, created: false });
+      const view = yield* target.orchestrator.getThreadProjection(first.threadId);
+      expect(view.messages.length).toBe(2050);
+      expect(view.messages.at(-1)?.text).toBe("message 2049");
+      expect(view.thread.runtimeMode).toBe("approval-required");
+      expect(view.thread.activeProviderThreadId).toBeNull();
+      expect(view.runs).toEqual([]);
+      expect(yield* Ref.get(turns)).toEqual([]);
+      const invalid = yield* Effect.flip(
+        target.handoff.restore({
+          ...input,
+          messages: [{ role: "user", text: "test", createdAt: "broken" }],
+        }),
+      );
+      expect(invalid.reason).toBe("refused");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
 
 it.live("finishes the original thread move after disconnecting during packaging", () =>
   Effect.scoped(

@@ -194,6 +194,10 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
   });
   return {
     adopt,
+    restore: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:thread-handoff:restore",
+      tag: WS_METHODS.threadRestore,
+    }),
     options: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:thread-handoff:options",
       tag: WS_METHODS.threadHandoffOptions,

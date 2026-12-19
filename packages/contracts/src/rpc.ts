@@ -646,6 +646,7 @@ export const WS_METHODS = {
   threadHandoffStart: "threadHandoff.start",
   threadHandoffCancel: "threadHandoff.cancel",
   threadHandoffAdopt: "threadHandoff.adopt",
+  threadRestore: "thread.restore",
   peerLinksLink: "peerLinks.link",
   peerLinksUnlink: "peerLinks.unlink",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
@@ -1088,6 +1089,27 @@ const WsThreadHandoffCancelRpc = Rpc.make(WS_METHODS.threadHandoffCancel, {
 const WsThreadHandoffAdoptRpc = Rpc.make(WS_METHODS.threadHandoffAdopt, {
   payload: Schema.Struct({ threadId: ThreadId }),
   success: Schema.Struct({}),
+  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
+export const ThreadRestoreInput = Schema.Struct({
+  projectId: ProjectId,
+  sourceId: Schema.String.check(Schema.isPattern(/^[a-f0-9-]{36}$/)),
+  originalId: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  title: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  messages: Schema.Array(
+    Schema.Struct({
+      role: Schema.Literals(["user", "assistant"]),
+      text: Schema.String.check(Schema.isMaxLength(4_000_000)),
+      createdAt: IsoDateTime.check(Schema.isMaxLength(64)),
+    }),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(100_000)),
+});
+export type ThreadRestoreInput = typeof ThreadRestoreInput.Type;
+
+const WsThreadRestoreRpc = Rpc.make(WS_METHODS.threadRestore, {
+  payload: ThreadRestoreInput,
+  success: Schema.Struct({ threadId: ThreadId, created: Schema.Boolean }),
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
@@ -2759,6 +2781,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadHandoffStartRpc,
   WsThreadHandoffCancelRpc,
   WsThreadHandoffAdoptRpc,
+  WsThreadRestoreRpc,
   WsPeerLinksLinkRpc,
   WsPeerLinksUnlinkRpc,
   WsPeerLinksAnswerRequestRpc,

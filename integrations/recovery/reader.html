@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'; connect-src 'none'"
+    />
+    <title>T3 • Conversation recovery</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        color-scheme: light dark;
+        --bg: light-dark(#fff, #18191c);
+        --fg: light-dark(#15171c, #f2f3f5);
+        --dim: light-dark(#60636a, #adaeb4);
+        --line: light-dark(#dddfe3, #34363d);
+        --shade: light-dark(#f5f6f8, #222428);
+        --link: light-dark(#2457c6, #87b8ff);
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          15px/1.5 -apple-system,
+          BlinkMacSystemFont,
+          system-ui,
+          sans-serif;
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      main {
+        max-width: 840px;
+        margin: auto;
+        padding: 24px 20px 60px;
+      }
+      button,
+      input {
+        font: inherit;
+        color: inherit;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        background: var(--bg);
+        padding: 10px 14px;
+        max-width: 100%;
+      }
+      button {
+        font-weight: 550;
+        cursor: pointer;
+      }
+      button:hover {
+        background: var(--shade);
+      }
+      button:disabled {
+        opacity: 0.45;
+      }
+      button.primary {
+        background: var(--fg);
+        color: var(--bg);
+      }
+      input {
+        width: 100%;
+        font-size: 16px;
+      }
+      h1,
+      h2 {
+        font-size: clamp(21px, 4vw, 28px);
+        letter-spacing: -0.65px;
+        line-height: 1.2;
+        margin: 14px 0 8px;
+      }
+      p {
+        margin: 6px 0 18px;
+      }
+      small,
+      p {
+        color: var(--dim);
+      }
+      small {
+        font-size: 13px;
+      }
+      header,
+      nav {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 9px;
+        flex-wrap: wrap;
+      }
+      header {
+        padding-bottom: 14px;
+        border-bottom: 1px solid var(--line);
+        font-weight: 600;
+      }
+      b {
+        display: inline-block;
+        font-size: 16px;
+        background: var(--fg);
+        color: var(--bg);
+        border-radius: 9px;
+        padding: 5px 7px;
+        margin-right: 9px;
+        letter-spacing: -1px;
+      }
+      label {
+        display: block;
+        margin: 20px 0 6px;
+        font-weight: 550;
+      }
+      #setup {
+        max-width: 485px;
+        margin: 6vh auto;
+      }
+      #unlock {
+        width: 100%;
+        margin: 22px 0 12px;
+      }
+      #status {
+        color: var(--link);
+        font-weight: 500;
+      }
+      #status:not(:empty) {
+        margin: 14px 0;
+      }
+      #rows {
+        margin-top: 15px;
+      }
+      .row {
+        width: 100%;
+        border: 0;
+        border-bottom: 1px solid var(--line);
+        border-radius: 0;
+        text-align: left;
+        padding: 14px 6px;
+      }
+      small {
+        display: block;
+        font-weight: 400;
+      }
+      .row small {
+        margin-top: 5px;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font: inherit;
+        margin: 5px 0 12px;
+      }
+      article {
+        border-bottom: 1px solid var(--line);
+        padding: 18px 0;
+      }
+      article.user {
+        background: var(--shade);
+        border-radius: 14px;
+        padding: 15px;
+        margin: 16px 0 0;
+        border: none;
+      }
+      nav {
+        margin: 18px 0;
+      }
+      #actions {
+        justify-content: flex-start;
+      }
+      .link {
+        border: none;
+        padding: 4px;
+        color: var(--link);
+        text-align: left;
+        font-size: 14px;
+      }
+      #extra {
+        padding: 15px 0;
+      }
+      #extra:empty {
+        display: none;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 480px) {
+        main {
+          padding: 15px 14px;
+        }
+        #setup {
+          margin: 20px auto;
+        }
+        button {
+          font-size: 14px;
+        }
+      }
+      @media print {
+        button,
+        header,
+        #actions,
+        #extra,
+        nav,
+        #status {
+          display: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <span><b>T3</b>Conversation recovery</span><button id="lock" hidden>Lock</button>
+      </header>
+      <div id="status" role="status" aria-live="polite"></div>
+      <section id="setup">
+        <h1>Open a backup</h1>
+        <p>Read your conversations on this device, even when the original server is offline.</p>
+        <label for="archive">1. Choose Conversations.age</label><input id="archive" type="file" />
+        <small>iCloud Drive → Backups → T3 Recovery → machine name</small>
+        <label for="key">2. Paste your recovery key</label
+        ><input
+          id="key"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          type="password"
+          placeholder="From your 1Password Secure Note"
+        />
+        <button class="primary" id="unlock">Unlock conversations</button>
+        <small
+          >Your key stays in this window. Lock when you finish, especially on a shared
+          device.</small
+        >
+      </section>
+      <section id="list" hidden>
+        <h1 id="source"></h1>
+        <p id="stats"></p>
+        <input
+          type="search"
+          id="query"
+          placeholder="Search projects, titles and messages"
+          aria-label="Search conversations"
+        />
+        <div id="rows"></div>
+      </section>
+      <section id="thread" hidden>
+        <nav><button id="back">‹ Conversations</button><button id="down">Latest ↓</button></nav>
+        <h2 id="title"></h2>
+        <small id="summary"></small>
+        <nav id="actions">
+          <button class="primary" id="restore" hidden>Continue in this project</button
+          ><button id="save">Save transcript</button>
+        </nav>
+        <small id="notice"></small>
+        <div id="extra"></div>
+        <div id="messages"></div>
+      </section>
+    </main>
+    <script>
+      /*APP*/
+    </script>
+  </body>
+</html>

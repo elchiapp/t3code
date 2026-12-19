@@ -365,6 +365,10 @@
       "types": "./src/state/previewTunnel.ts",
       "default": "./src/state/previewTunnel.ts"
     },
+    "./state/recoveryReader": {
+      "types": "./src/state/recoveryReader.ts",
+      "default": "./src/state/recoveryReader.ts"
+    },
     "./state/peerLinks": {
       "types": "./src/state/peerLinks.ts",
       "default": "./src/state/peerLinks.ts"

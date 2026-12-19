@@ -1,3 +1,4 @@
+import { RestoreConversation } from "./RestoreConversation";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { m as resolveMessage } from "../../i18n/messages";
@@ -701,6 +702,22 @@ function ProjectDetail({
         <ProjectRepositoriesSettings members={group.memberProjects} />
         <ProjectWorktreeLayoutSettings members={group.memberProjects} />
         {checkoutChoices}
+        <SettingsSection title={gt`Conversation recovery`}>
+          {group.memberProjects.map((member) => (
+            <SettingsRow
+              key={member.physicalProjectKey}
+              title={member.environmentLabel ?? member.title}
+              description={member.workspaceRoot}
+              control={
+                <RestoreConversation
+                  environmentId={member.environmentId}
+                  projectId={member.id}
+                  destination={member.environmentLabel ?? member.workspaceRoot}
+                />
+              }
+            />
+          ))}
+        </SettingsSection>
         <SettingsSection title={gt`Danger`}>
           <SettingsRow
             title={

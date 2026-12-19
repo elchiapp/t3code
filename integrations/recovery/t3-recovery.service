@@ -1,0 +1,10 @@
+[Unit]
+Description=T3 encrypted conversation backup
+
+[Service]
+Type=oneshot
+UMask=0077
+Nice=12
+NoNewPrivileges=yes
+WorkingDirectory=%h/.local/share/t3-recovery
+ExecStart=/srv/turing/t3-multi-20261028/state/tools/node/bin/node backup.mjs /srv/turing/t3-multi-20261028/state/userdata . ./out turing-cloud

@@ -14,7 +14,7 @@ function macKey(helper: string, request: Readonly<Record<string, string>>) {
       ["--paired-device"],
       { timeout: 120_000, maxBuffer: 2048, encoding: "utf8" },
       (err, output) => {
-        if (err) reject(new Error("Touch ID did not confirm this request."));
+        if (err) reject(new Error("Device authentication did not confirm this request."));
         else resolve(output.trim());
       },
     );

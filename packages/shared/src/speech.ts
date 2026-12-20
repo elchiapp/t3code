@@ -208,8 +208,12 @@ export function encodeSpeechPcm16(pcm: Float32Array): Uint8Array<ArrayBuffer> {
   return new Uint8Array(samples.buffer);
 }
 
-/** 16 kHz mono PCM: Float32 bytes, or the 16-bit samples a phone records. */
-export type SpeechPcm = Uint8Array | { readonly s16le: Uint8Array };
+/** 16 kHz mono audio upload: Float32 PCM, 16-bit PCM, 4-bit IMA-ADPCM, or compressed M4A/AAC. */
+export type SpeechPcm =
+  | Uint8Array
+  | { readonly s16le: Uint8Array }
+  | { readonly adpcm: Uint8Array }
+  | { readonly m4a: Uint8Array };
 
 /** Widens 16-bit little-endian samples to the Float32 bytes speech models read. */
 export function speechPcm16ToFloat32(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
@@ -222,11 +226,127 @@ export function speechPcm16ToFloat32(bytes: Uint8Array): Uint8Array<ArrayBuffer>
   return new Uint8Array(pcm.buffer);
 }
 
+const IMA_INDEX_TABLE = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8] as const;
+const IMA_STEP_TABLE = [
+  7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73,
+  80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494,
+  544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499,
+  2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487,
+  12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
+] as const;
+const IMA_HEADER_BYTES = 8;
+
+/** Encodes 16-bit little-endian mono PCM into 4-bit IMA-ADPCM (~4x smaller, zero native deps). */
+export function encodeSpeechImaAdpcm(s16le: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (s16le.byteLength === 0 || s16le.byteLength % 2 !== 0) {
+    throw new Error("Invalid 16-bit PCM audio length.");
+  }
+  const aligned = s16le.byteOffset % 2 === 0 ? s16le : Uint8Array.from(s16le);
+  const samples = new Int16Array(aligned.buffer, aligned.byteOffset, aligned.byteLength / 2);
+  const sampleCount = samples.length;
+  const out = new Uint8Array(IMA_HEADER_BYTES + Math.ceil((sampleCount - 1) / 2));
+  const view = new DataView(out.buffer);
+  let predictor = samples[0]!;
+  let stepIndex = 0;
+  if (sampleCount > 1) {
+    const initialDelta = Math.abs(samples[1]! - predictor);
+    while (stepIndex < IMA_STEP_TABLE.length - 1 && IMA_STEP_TABLE[stepIndex]! < initialDelta) {
+      stepIndex++;
+    }
+  }
+  view.setInt16(0, predictor, true);
+  view.setUint8(2, stepIndex);
+  view.setUint8(3, 0);
+  view.setUint32(4, sampleCount, true);
+  for (let i = 1; i < sampleCount; i++) {
+    const step = IMA_STEP_TABLE[stepIndex]!;
+    let diff = samples[i]! - predictor;
+    let code = 0;
+    if (diff < 0) {
+      code = 8;
+      diff = -diff;
+    }
+    let delta = step >> 3;
+    if (diff >= step) {
+      code |= 4;
+      diff -= step;
+      delta += step;
+    }
+    if (diff >= step >> 1) {
+      code |= 2;
+      diff -= step >> 1;
+      delta += step >> 1;
+    }
+    if (diff >= step >> 2) {
+      code |= 1;
+      delta += step >> 2;
+    }
+    predictor = Math.max(-32768, Math.min(32767, predictor + (code & 8 ? -delta : delta)));
+    stepIndex = Math.max(
+      0,
+      Math.min(IMA_STEP_TABLE.length - 1, stepIndex + IMA_INDEX_TABLE[code]!),
+    );
+    const byteIndex = IMA_HEADER_BYTES + ((i - 1) >> 1);
+    if ((i - 1) & 1) out[byteIndex] = out[byteIndex]! | (code << 4);
+    else out[byteIndex] = code;
+  }
+  return out;
+}
+
+/** Decodes 4-bit IMA-ADPCM back to Float32 PCM bytes for speech models. */
+export function decodeSpeechImaAdpcmToFloat32(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  if (bytes.byteLength < IMA_HEADER_BYTES) throw new Error("Invalid IMA-ADPCM audio header.");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let predictor = view.getInt16(0, true);
+  let stepIndex = view.getUint8(2);
+  const sampleCount = view.getUint32(4, true);
+  if (stepIndex >= IMA_STEP_TABLE.length || sampleCount === 0) {
+    throw new Error("Invalid IMA-ADPCM audio header.");
+  }
+  // Cap at ~4.6 hours of 16 kHz mono audio (matches server MAX_TRANSCRIBE_BODY_BYTES).
+  if (sampleCount > 268_435_456) throw new Error("IMA-ADPCM audio is too long.");
+  const expectedBytes = IMA_HEADER_BYTES + Math.ceil((sampleCount - 1) / 2);
+  if (bytes.byteLength !== expectedBytes) throw new Error("Invalid IMA-ADPCM audio length.");
+  const pcm = new Float32Array(sampleCount);
+  pcm[0] = predictor / 32768;
+  for (let i = 1; i < sampleCount; i++) {
+    const packed = bytes[IMA_HEADER_BYTES + ((i - 1) >> 1)]!;
+    const code = (i - 1) & 1 ? packed >> 4 : packed & 0x0f;
+    const step = IMA_STEP_TABLE[stepIndex]!;
+    let delta = step >> 3;
+    if (code & 4) delta += step;
+    if (code & 2) delta += step >> 1;
+    if (code & 1) delta += step >> 2;
+    predictor = Math.max(-32768, Math.min(32767, predictor + (code & 8 ? -delta : delta)));
+    stepIndex = Math.max(
+      0,
+      Math.min(IMA_STEP_TABLE.length - 1, stepIndex + IMA_INDEX_TABLE[code]!),
+    );
+    pcm[i] = predictor / 32768;
+  }
+  return new Uint8Array(pcm.buffer);
+}
+
+/** Checks that raw bytes start with an ISO-BMFF `ftyp` box (MP4/M4A container). */
+export function isSpeechM4aContainer(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 12 &&
+    bytes[4] === 0x66 && // f
+    bytes[5] === 0x74 && // t
+    bytes[6] === 0x79 && // y
+    bytes[7] === 0x70 // p
+  );
+}
+
+const FORMAT_MASK = 0xc000_0000;
+const M4A_FLAG = 0x4000_0000;
 const PCM16_FLAG = 0x8000_0000;
+const ADPCM_FLAG = 0xc000_0000;
 
 /**
- * Binary requests contain a four-byte JSON length, UTF-8 options, then unencoded PCM. The length's
- * top bit marks 16-bit PCM, so a server that reads only Float32 rejects the request as too long.
+ * Binary requests contain a four-byte LE header (top 2 bits = audio format, low 30 bits = JSON
+ * options byte length), UTF-8 options, then audio payload. Non-zero format flags set high bits so
+ * older servers that read only Float32 reject them as oversized options rather than misparsing.
  */
 export function encodeSpeechPcmRequest(
   pcm: SpeechPcm,
@@ -235,26 +355,63 @@ export function encodeSpeechPcmRequest(
   const metadata = new TextEncoder().encode(encodeOptions(options));
   if (metadata.byteLength > SPEECH_MAX_OPTIONS_BYTES)
     throw new Error("Speech options are too large.");
-  const pcm16 = "s16le" in pcm;
-  const audio = pcm16 ? pcm.s16le : pcm;
+  let flag = 0;
+  let audio: Uint8Array;
+  if ("s16le" in pcm) {
+    flag = PCM16_FLAG;
+    audio = pcm.s16le;
+  } else if ("m4a" in pcm) {
+    flag = M4A_FLAG;
+    audio = pcm.m4a;
+  } else if ("adpcm" in pcm) {
+    flag = ADPCM_FLAG;
+    audio = pcm.adpcm;
+  } else {
+    audio = pcm;
+  }
   const body = new Uint8Array(4 + metadata.byteLength + audio.byteLength);
-  new DataView(body.buffer).setUint32(0, metadata.byteLength + (pcm16 ? PCM16_FLAG : 0), true);
+  new DataView(body.buffer).setUint32(0, (metadata.byteLength + flag) >>> 0, true);
   body.set(metadata, 4);
   body.set(audio, 4 + metadata.byteLength);
   return body;
 }
 
-/** Returns Float32 PCM, whichever samples the request carried. */
-export function decodeSpeechPcmRequest(body: Uint8Array) {
+export type DecodedSpeechUpload =
+  | { readonly kind: "pcm"; readonly pcm: Uint8Array; readonly options: SpeechTranscriptionOptions }
+  | {
+      readonly kind: "m4a";
+      readonly m4a: Uint8Array;
+      readonly options: SpeechTranscriptionOptions;
+    };
+
+/** Decodes any framed speech upload into Float32 PCM (inline) or validated M4A bytes. */
+export function decodeSpeechUploadRequest(body: Uint8Array): DecodedSpeechUpload {
   if (body.byteLength < 4) throw new Error("Missing speech options.");
   const header = new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(0, true);
-  const pcm16 = header >= PCM16_FLAG;
-  const length = pcm16 ? header - PCM16_FLAG : header;
+  const format = (header & FORMAT_MASK) >>> 0;
+  const length = header - format;
   if (length > SPEECH_MAX_OPTIONS_BYTES || 4 + length >= body.byteLength)
     throw new Error("Invalid speech options length.");
   const options = decodeOptions(
     new TextDecoder("utf-8", { fatal: true }).decode(body.subarray(4, 4 + length)),
   );
   const audio = body.subarray(4 + length);
-  return { pcm: pcm16 ? speechPcm16ToFloat32(audio) : audio, options };
+  if (format === M4A_FLAG) {
+    if (!isSpeechM4aContainer(audio)) throw new Error("Invalid M4A audio container.");
+    return { kind: "m4a", m4a: audio, options };
+  }
+  if (format === ADPCM_FLAG) {
+    return { kind: "pcm", pcm: decodeSpeechImaAdpcmToFloat32(audio), options };
+  }
+  if (format === PCM16_FLAG) {
+    return { kind: "pcm", pcm: speechPcm16ToFloat32(audio), options };
+  }
+  return { kind: "pcm", pcm: audio, options };
+}
+
+/** Returns Float32 PCM, whichever PCM samples the request carried. */
+export function decodeSpeechPcmRequest(body: Uint8Array) {
+  const decoded = decodeSpeechUploadRequest(body);
+  if (decoded.kind !== "pcm") throw new Error("Compressed audio requires container decoding.");
+  return { pcm: decoded.pcm, options: decoded.options };
 }

@@ -4,7 +4,11 @@ import {
   EnvironmentId,
   type EnvironmentSpeechModel,
 } from "@t3tools/contracts";
-import { encodeSpeechPcmRequest, speechPcm16ToFloat32 } from "@t3tools/shared/speech";
+import {
+  encodeSpeechImaAdpcm,
+  encodeSpeechPcmRequest,
+  speechPcm16ToFloat32,
+} from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
@@ -138,11 +142,34 @@ describe("startSpeechSynthesis", () => {
 });
 
 describe("transcribeEnvironmentPcm", () => {
-  const s16le = new Uint8Array(new Int16Array([16384, -32768]).buffer);
+  const s16le = new Uint8Array(new Int16Array([16384, -32768, 8192, -4096]).buffer);
+  const fakeM4a = new Uint8Array([0, 0, 0, 20, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20]);
   it.effect.each([
-    { name: "uploads 16-bit PCM as recorded to a server that reads it", voicePcm16: true },
-    { name: "widens 16-bit PCM to Float32 for an older server", voicePcm16: false },
-  ])("$name", ({ voicePcm16 }) =>
+    {
+      name: "uploads M4A bytes directly when the caller provides them",
+      capabilities: { repositoryIdentity: true, voicePcm16: true, voiceAudioM4a: true },
+      input: { m4a: fakeM4a },
+      expected: { m4a: fakeM4a },
+    },
+    {
+      name: "compresses 16-bit PCM to IMA-ADPCM when the server advertises voiceAudioAdpcm",
+      capabilities: { repositoryIdentity: true, voicePcm16: true, voiceAudioAdpcm: true },
+      input: { s16le },
+      expected: { adpcm: encodeSpeechImaAdpcm(s16le) },
+    },
+    {
+      name: "uploads 16-bit PCM as recorded to a server that reads only voicePcm16",
+      capabilities: { repositoryIdentity: true, voicePcm16: true },
+      input: { s16le },
+      expected: { s16le },
+    },
+    {
+      name: "widens 16-bit PCM to Float32 for an older server",
+      capabilities: { repositoryIdentity: true, voicePcm16: false },
+      input: { s16le },
+      expected: speechPcm16ToFloat32(s16le),
+    },
+  ])("$name", ({ capabilities, input, expected }) =>
     Effect.gen(function* () {
       let body: ArrayBuffer | undefined;
       yield* transcribeEnvironmentPcm(
@@ -153,25 +180,22 @@ describe("transcribeEnvironmentPcm", () => {
             label: "Speech",
             platform: { os: "linux", arch: "x64" },
             serverVersion: "1.0.0",
-            capabilities: { repositoryIdentity: true, voicePcm16 },
+            capabilities,
           },
         },
-        { s16le },
+        input,
         DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
         () => true,
       ).pipe(
         Effect.provide(
-          RpcHttp.layerRemoteHttpClient(async (input, init) => {
-            body = await new Request(input, init).arrayBuffer();
+          RpcHttp.layerRemoteHttpClient(async (url, init) => {
+            body = await new Request(url, init).arrayBuffer();
             return Response.json({ text: "hello" });
           }),
         ),
       );
       expect(new Uint8Array(body!)).toEqual(
-        encodeSpeechPcmRequest(
-          voicePcm16 ? { s16le } : speechPcm16ToFloat32(s16le),
-          DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-        ),
+        encodeSpeechPcmRequest(expected, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
       );
     }),
   );

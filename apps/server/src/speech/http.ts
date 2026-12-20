@@ -1,5 +1,5 @@
 import { SpeechSynthesisError } from "@t3tools/contracts";
-import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
+import { decodeSpeechUploadRequest } from "@t3tools/shared/speech";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
@@ -35,10 +35,24 @@ import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechService from "./SpeechService.ts";
+import { decodeM4aToFloat32Pcm } from "./decodeAudio.ts";
 import * as MathSpeech from "./MathSpeech.ts";
 import * as SpeechSynthesisStreams from "./synthesisStreams.ts";
 
-const parseAudio = Option.liftThrowable(decodeSpeechPcmRequest);
+const parseAudio = Option.liftThrowable(decodeSpeechUploadRequest);
+const resolveUploadedAudio = Effect.fnUntraced(function* (payload: Uint8Array) {
+  const decoded = parseAudio(payload);
+  if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
+  if (decoded.value.kind === "m4a") {
+    const pcm = yield* decodeM4aToFloat32Pcm(decoded.value.m4a).pipe(
+      Effect.catchTags({
+        SpeechInvalidAudioError: () => failEnvironmentInvalidRequest("invalid_audio"),
+      }),
+    );
+    return { pcm, options: decoded.value.options };
+  }
+  return { pcm: decoded.value.pcm, options: decoded.value.options };
+});
 const isTextGenerationError = Schema.is(TextGenerationError);
 
 // The body is buffered in memory, so it keeps a bound: about 4.6 hours of 16 kHz Float32 PCM,
@@ -374,15 +388,9 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "transcribeCloud",
         Effect.fn("environment.voice.transcribeCloud")(function* (args) {
           yield* guard(args.endpoint.identifier);
-          const decoded = parseAudio(args.payload);
-          if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
+          const decoded = yield* resolveUploadedAudio(args.payload);
           const text = yield* cloud
-            .transcribe(
-              args.params.provider,
-              decoded.value.pcm,
-              decoded.value.options,
-              args.query.model,
-            )
+            .transcribe(args.params.provider, decoded.pcm, decoded.options, args.query.model)
             .pipe(
               Effect.catchTags({
                 ServerSettingsError: (error) => failEnvironmentInternal("internal_error", error),
@@ -485,11 +493,8 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         "transcribe",
         Effect.fn("environment.voice.transcribe")(function* (args) {
           yield* guard(args.endpoint.identifier);
-          const decoded = parseAudio(args.payload);
-          if (Option.isNone(decoded)) return yield* failEnvironmentInvalidRequest("invalid_audio");
-          const text = yield* speech
-            .transcribe(decoded.value.pcm, decoded.value.options)
-            .pipe(mapSpeechError);
+          const decoded = yield* resolveUploadedAudio(args.payload);
+          const text = yield* speech.transcribe(decoded.pcm, decoded.options).pipe(mapSpeechError);
           return { text };
         }),
       )

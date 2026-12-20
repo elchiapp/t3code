@@ -6,11 +6,12 @@ import {
   throwIfVoiceTranscriptionAborted,
   type VoiceTranscriber,
 } from "@t3tools/client-runtime/voice-input";
-import type { SpeechPcm } from "@t3tools/shared/speech";
+import { isSpeechM4aContainer, type SpeechPcm } from "@t3tools/shared/speech";
 
 export function createEnvironmentTranscriber(input: {
   readonly canSend: () => boolean;
   readonly prepare: (signal: AbortSignal) => Promise<string>;
+  readonly readCompressed?: (uri: string) => Promise<Uint8Array | null>;
   readonly decode: (uri: string) => Promise<Uint8Array>;
   readonly upload: (pcm: SpeechPcm, signal: AbortSignal) => Promise<string>;
 }): VoiceTranscriber {
@@ -44,6 +45,13 @@ export function createEnvironmentTranscriber(input: {
         async transcribe(uri, { signal }) {
           await ready;
           check(signal);
+          const compressed = input.readCompressed ? await input.readCompressed(uri) : null;
+          check(signal);
+          if (compressed && isSpeechM4aContainer(compressed)) {
+            const text = await input.upload({ m4a: compressed }, signal);
+            check(signal);
+            return text;
+          }
           const decoded = await input.decode(uri);
           check(signal);
           if (!decoded.length || decoded.length % 2) {

@@ -22,11 +22,12 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import { FetchHttpClient, type HttpClient } from "effect/http";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import { effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import { effectiveSpeechLanguage, isSpeechM4aContainer } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
 import { requireOptionalNativeModule } from "expo";
+import { File } from "expo-file-system";
 import { fetch as expoFetch } from "expo/fetch";
 
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -188,6 +189,19 @@ function environmentTranscriber(
           )
         : "auto";
     },
+    readCompressed:
+      prepared.descriptor?.capabilities.voiceAudioM4a === true
+        ? async (uri) => {
+            try {
+              const file = new File(uri);
+              if (typeof file.bytes !== "function") return null;
+              const bytes = await file.bytes();
+              return isSpeechM4aContainer(bytes) ? bytes : null;
+            } catch {
+              return null;
+            }
+          }
+        : undefined,
     decode: (uri) => {
       if (!native?.decodeRecording)
         throw new VoiceTranscriptionError({

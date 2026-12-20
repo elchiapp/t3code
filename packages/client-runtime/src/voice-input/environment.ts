@@ -1,5 +1,6 @@
 import type { SpeechSynthesisProvider, SpeechSynthesisRequest } from "@t3tools/contracts";
 import {
+  encodeSpeechImaAdpcm,
   encodeSpeechPcmRequest,
   speechPcm16ToFloat32,
   type SpeechPcm,
@@ -189,11 +190,19 @@ export const getOpenRouterSignInStatus = (prepared: PreparedConnection, state: s
     run: ({ client, headers }) => client.openRouterSignInStatus({ headers, payload: { state } }),
   });
 
-// Older servers read only Float32, so 16-bit PCM is widened for them before upload.
-const uploadablePcm = (prepared: PreparedConnection, pcm: SpeechPcm) =>
-  "s16le" in pcm && prepared.descriptor?.capabilities.voicePcm16 !== true
-    ? speechPcm16ToFloat32(pcm.s16le)
-    : pcm;
+// Pick the most compact encoding the environment server advertises.
+const uploadablePcm = (prepared: PreparedConnection, pcm: SpeechPcm): SpeechPcm => {
+  if ("m4a" in pcm || "adpcm" in pcm) return pcm;
+  if ("s16le" in pcm) {
+    if (prepared.descriptor?.capabilities.voiceAudioAdpcm === true) {
+      return { adpcm: encodeSpeechImaAdpcm(pcm.s16le) };
+    }
+    if (prepared.descriptor?.capabilities.voicePcm16 !== true) {
+      return speechPcm16ToFloat32(pcm.s16le);
+    }
+  }
+  return pcm;
+};
 
 export const transcribeCloudPcm = (
   prepared: PreparedConnection,

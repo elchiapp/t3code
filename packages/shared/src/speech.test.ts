@@ -3,10 +3,14 @@ import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SPEECH_MAX_OPTIONS_BYTES } from "
 
 import {
   chooseSetupSpeechModel,
-  recommendSpeechModels,
+  decodeSpeechImaAdpcmToFloat32,
   decodeSpeechPcmRequest,
+  decodeSpeechUploadRequest,
+  encodeSpeechImaAdpcm,
   encodeSpeechPcm16,
   encodeSpeechPcmRequest,
+  isSpeechM4aContainer,
+  recommendSpeechModels,
   resolveSpeechVocabulary,
 } from "./speech.ts";
 
@@ -72,6 +76,60 @@ describe("speech PCM request framing", () => {
         encodeSpeechPcmRequest(new Uint8Array(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
       ),
     ).toThrow();
+  });
+
+  it("frames and decodes 4-bit IMA-ADPCM uploads with exact sample counts", () => {
+    for (const count of [1, 2, 17, 160]) {
+      const samples = new Int16Array(count);
+      for (let i = 0; i < count; i++) {
+        samples[i] = Math.round(Math.sin((i / 16) * Math.PI) * 12000);
+      }
+      const s16le = new Uint8Array(samples.buffer);
+      const adpcm = encodeSpeechImaAdpcm(s16le);
+      if (count >= 160) expect(adpcm.byteLength).toBeLessThan(s16le.byteLength / 3);
+      const body = encodeSpeechPcmRequest({ adpcm }, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+      expect(new DataView(body.buffer).getUint32(0, true)).toBeGreaterThan(
+        SPEECH_MAX_OPTIONS_BYTES,
+      );
+      const decoded = decodeSpeechUploadRequest(body);
+      expect(decoded.kind).toBe("pcm");
+      if (decoded.kind !== "pcm") continue;
+      const out = new Float32Array(
+        decoded.pcm.buffer,
+        decoded.pcm.byteOffset,
+        decoded.pcm.byteLength / 4,
+      );
+      expect(out.length).toBe(count);
+      expect(out[0]).toBeCloseTo(samples[0]! / 32768, 4);
+      for (let i = 1; i < count; i++) {
+        expect(Math.abs(out[i]! - samples[i]! / 32768)).toBeLessThan(0.08);
+      }
+    }
+    expect(() => decodeSpeechImaAdpcmToFloat32(new Uint8Array(4))).toThrow();
+  });
+
+  it("frames and validates compressed M4A container uploads", () => {
+    const fakeM4a = new Uint8Array([
+      0, 0, 0, 20, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20, 0, 0, 0, 0,
+    ]);
+    expect(isSpeechM4aContainer(fakeM4a)).toBe(true);
+    expect(isSpeechM4aContainer(new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]))).toBe(
+      false,
+    );
+    const body = encodeSpeechPcmRequest({ m4a: fakeM4a }, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+    expect(new DataView(body.buffer).getUint32(0, true)).toBeGreaterThan(SPEECH_MAX_OPTIONS_BYTES);
+    const decoded = decodeSpeechUploadRequest(body);
+    expect(decoded).toEqual({
+      kind: "m4a",
+      m4a: fakeM4a,
+      options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+    });
+    expect(() => decodeSpeechPcmRequest(body)).toThrow();
+    const badM4a = encodeSpeechPcmRequest(
+      { m4a: new Uint8Array(16) },
+      DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+    );
+    expect(() => decodeSpeechUploadRequest(badM4a)).toThrow("Invalid M4A audio container.");
   });
 });
 

@@ -1,0 +1,10 @@
+[Unit]
+Description=Renew the T3 Push Relay Tailscale certificate daily
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

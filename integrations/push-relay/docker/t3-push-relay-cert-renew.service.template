@@ -1,0 +1,13 @@
+[Unit]
+Description=Renew the T3 Push Relay Tailscale certificate (containerized)
+After=tailscaled.service__EXTRA_REQUIRES__
+RequiresMountsFor=__MOUNT_PATH__
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/tailscale cert --cert-file __CONTAINER_DIR__/data/tls.crt --key-file __CONTAINER_DIR__/data/tls.key __TAILSCALE_FQDN__
+ExecStartPost=/usr/bin/chown __CONTAINER_UID__:__CONTAINER_GID__ __CONTAINER_DIR__/data/tls.crt __CONTAINER_DIR__/data/tls.key
+ExecStartPost=/usr/bin/chmod 0600 __CONTAINER_DIR__/data/tls.key
+ExecStartPost=/usr/bin/chmod 0644 __CONTAINER_DIR__/data/tls.crt
+ExecStartPost=-/usr/bin/docker kill -s HUP __CONTAINER_NAME__

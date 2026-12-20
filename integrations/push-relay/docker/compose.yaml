@@ -1,0 +1,31 @@
+name: t3-push-relay
+
+services:
+  t3-push-relay:
+    image: ${T3_PUSH_RELAY_IMAGE:-local/t3-push-relay:current}
+    container_name: ${T3_PUSH_RELAY_CONTAINER_NAME:-t3-push-relay}
+    restart: unless-stopped
+    init: true
+    user: "10021:10021"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.25
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,uid=10021,gid=10021
+    ports:
+      - "${T3_PUSH_RELAY_BIND_IP:?Tailscale IPv4 address required}:8448:8448"
+    environment:
+      T3_PUSH_RELAY_DATA_DIR: "/data"
+      T3_PUSH_RELAY_HOST: "0.0.0.0"
+      T3_PUSH_RELAY_PORT: "8448"
+      T3_PUSH_RELAY_TLS_CERT: "/data/tls.crt"
+      T3_PUSH_RELAY_TLS_KEY: "/data/tls.key"
+      HOME: "/tmp"
+      TMPDIR: "/tmp"
+    volumes:
+      - ${T3_PUSH_RELAY_CONTAINER_DIR:-/var/lib/t3-push-relay}/data:/data

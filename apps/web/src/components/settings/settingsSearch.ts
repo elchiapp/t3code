@@ -37,6 +37,7 @@ export type SettingsPath =
   | "/settings/worktrees"
   | "/settings/connections"
   | "/settings/access"
+  | "/settings/attestation"
   | "/settings/secrets"
   | "/settings/maintenance"
   | "/settings/labs"
@@ -63,6 +64,7 @@ export interface SettingsSearchItem {
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
+  readonly attestationOnly?: boolean;
   /** Shown only where the Labs MCP gateway is on. */
   readonly mcpGatewayOnly?: boolean;
   readonly cloudOnly?: boolean;
@@ -97,6 +99,7 @@ export interface SettingsSearchAvailability {
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
+  readonly hasAttestationSettings?: boolean;
   readonly hasMcpGatewayEnvironment?: boolean;
 }
 
@@ -119,6 +122,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
   "/settings/access": msg("Sharing & access"),
+  "/settings/attestation": msg("Attestation"),
   "/settings/secrets": msg("Secrets"),
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
@@ -172,7 +176,12 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
   {
     heading: msg("Connections"),
-    paths: ["/settings/connections", "/settings/access", "/settings/secrets"],
+    paths: [
+      "/settings/connections",
+      "/settings/access",
+      "/settings/attestation",
+      "/settings/secrets",
+    ],
   },
   {
     heading: msg("More"),
@@ -188,9 +197,10 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
 export function settingsNavGroups(
   hasSecretProvidersEnvironment: boolean,
   hasMcpGatewayEnvironment: boolean,
+  hasAttestationSettings = false,
 ) {
   return NAV_GROUPS_BY_AVAILABILITY[
-    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
+    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}${hasAttestationSettings ? 1 : 0}`
   ]!;
 }
 
@@ -202,10 +212,16 @@ const navGroupsWithout = (hidden: ReadonlySet<string>) =>
 
 /** Built once per combination, so the sidebar gets a stable list. */
 const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
-  "11": navGroupsWithout(new Set()),
-  "10": navGroupsWithout(new Set(["/settings/tools"])),
-  "01": navGroupsWithout(new Set(["/settings/secrets"])),
-  "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
+  "111": navGroupsWithout(new Set()),
+  "110": navGroupsWithout(new Set(["/settings/attestation"])),
+  "101": navGroupsWithout(new Set(["/settings/tools"])),
+  "100": navGroupsWithout(new Set(["/settings/tools", "/settings/attestation"])),
+  "011": navGroupsWithout(new Set(["/settings/secrets"])),
+  "010": navGroupsWithout(new Set(["/settings/secrets", "/settings/attestation"])),
+  "001": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
+  "000": navGroupsWithout(
+    new Set(["/settings/secrets", "/settings/tools", "/settings/attestation"]),
+  ),
 };
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
@@ -1675,6 +1691,17 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "attestation-paired-devices",
+    title: msg("Paired devices"),
+    to: "/settings/attestation",
+    searchTerms: [
+      msg(
+        "attestation verification pair paired devices approvals trust unpair touch id biometric password multi device",
+      ),
+    ],
+    attestationOnly: true,
+  },
+  {
     id: "secret-providers",
     title: msg("Secret providers"),
     to: "/settings/secrets",
@@ -1719,6 +1746,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/worktrees": "project-defaults",
   "/settings/connections": "connections",
   "/settings/access": "connections",
+  "/settings/attestation": null,
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,
   "/settings/tools": null,
@@ -1865,6 +1893,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
+      (!item.attestationOnly || availability.hasAttestationSettings === true) &&
       (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
   );
 }

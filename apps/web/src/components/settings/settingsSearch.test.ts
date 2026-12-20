@@ -102,6 +102,26 @@ describe("searchSettings", () => {
     }
   });
 
+  it("shows the Attestation page in nav and search only when attestation settings are available", () => {
+    for (const enabled of [false, true]) {
+      const navPaths = settingsNavGroups(false, false, enabled).flatMap((group) => group.paths);
+      const searchPaths = searchSettings(
+        "attestation",
+        filterAvailableSettingsSearchItems({
+          hasCloudPublicConfig: false,
+          hasEnvironment: false,
+          hasProviderSettingsEnvironment: false,
+          canManageLocalBackend: false,
+          isWslSettingsRowVisible: false,
+          hasThreadAutoSettlement: false,
+          hasAttestationSettings: enabled,
+        }),
+      ).map((item) => item.to);
+      expect(navPaths.includes("/settings/attestation")).toBe(enabled);
+      expect(searchPaths.includes("/settings/attestation")).toBe(enabled);
+    }
+  });
+
   it("finds settings by the section heading they sit under", () => {
     const ids = (query: string) => searchSettings(query).map((item) => item.id);
     expect(ids("creation")).toEqual(

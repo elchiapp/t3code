@@ -7,11 +7,19 @@ import { m } from "../../i18n/messages";
 import type { RecentThreadShortcut } from "../../persistence/imperative";
 
 const MAX_RECENT_THREAD_SHORTCUTS = 3;
+const MAX_ANDROID_RECENT_SHORTCUTS = 2;
 
-const NEW_TASK_SHORTCUT_ID = "new-task";
 const NEW_TASK_SHORTCUT_HREF = "/new";
+const NEW_SCRATCH_SHORTCUT_ID = "new-scratch";
+const NEW_SCRATCH_SHORTCUT_HREF = "/new/scratch";
+const NEW_SCRATCH_DICTATE_SHORTCUT_ID = "new-scratch-dictate";
+const NEW_SCRATCH_DICTATE_SHORTCUT_HREF = "/new/scratch?dictate=1";
 
 const SHORTCUT_ICON = "shortcut_icon";
+const IOS_NEW_THREAD_ICON = "symbol:square.and.pencil";
+const IOS_DICTATE_ICON = "symbol:mic";
+
+export type ShortcutPlatform = "ios" | "android";
 
 const THREAD_SHORTCUT_HREF_PATTERN = /^\/threads\/[^/?#]+\/[^/?#]+$/;
 
@@ -70,7 +78,12 @@ export function shortcutHref(action: Action): string | null {
     return null;
   }
 
-  return href === NEW_TASK_SHORTCUT_HREF || THREAD_SHORTCUT_HREF_PATTERN.test(href) ? href : null;
+  return href === NEW_TASK_SHORTCUT_HREF ||
+    href === NEW_SCRATCH_SHORTCUT_HREF ||
+    href === NEW_SCRATCH_DICTATE_SHORTCUT_HREF ||
+    THREAD_SHORTCUT_HREF_PATTERN.test(href)
+    ? href
+    : null;
 }
 
 export function withRecentThreadShortcut(
@@ -92,15 +105,43 @@ export function withRecentThreadShortcut(
   ].slice(0, MAX_RECENT_THREAD_SHORTCUTS);
 }
 
-export function buildShortcutActions(recents: ReadonlyArray<RecentThreadShortcut>): Action[] {
+export function buildShortcutActions(
+  recents: ReadonlyArray<RecentThreadShortcut>,
+  platform: ShortcutPlatform = "android",
+): Action[] {
+  if (platform === "ios") {
+    return [
+      {
+        id: NEW_SCRATCH_SHORTCUT_ID,
+        title: m(msg("New thread")),
+        subtitle: m(msg("No project")),
+        icon: IOS_NEW_THREAD_ICON,
+        params: { href: NEW_SCRATCH_SHORTCUT_HREF },
+      },
+      {
+        id: NEW_SCRATCH_DICTATE_SHORTCUT_ID,
+        title: m(msg("Dictate")),
+        subtitle: m(msg("No project")),
+        icon: IOS_DICTATE_ICON,
+        params: { href: NEW_SCRATCH_DICTATE_SHORTCUT_HREF },
+      },
+    ];
+  }
+
   return [
     {
-      id: NEW_TASK_SHORTCUT_ID,
-      title: m(msg("New task")),
+      id: NEW_SCRATCH_SHORTCUT_ID,
+      title: m(msg("New thread (No project)")),
       icon: SHORTCUT_ICON,
-      params: { href: NEW_TASK_SHORTCUT_HREF },
+      params: { href: NEW_SCRATCH_SHORTCUT_HREF },
     },
-    ...recents.slice(0, MAX_RECENT_THREAD_SHORTCUTS).map((thread): Action => ({
+    {
+      id: NEW_SCRATCH_DICTATE_SHORTCUT_ID,
+      title: m(msg("Dictate (No project)")),
+      icon: SHORTCUT_ICON,
+      params: { href: NEW_SCRATCH_DICTATE_SHORTCUT_HREF },
+    },
+    ...recents.slice(0, MAX_ANDROID_RECENT_SHORTCUTS).map((thread): Action => ({
       // URI-encoded hrefs avoid env/thread id collisions that plain hyphen joins allow.
       id: `thread:${threadShortcutHref(thread)}`,
       title: threadShortcutLabel(thread),

@@ -116,6 +116,7 @@ import {
   SettingsIssueTrackerRouteScreen,
   SettingsSourceControlProviderRouteScreen,
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
+import { SettingsAttestationRouteScreen } from "./features/settings/SettingsAttestationRouteScreen";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
@@ -179,6 +180,7 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   Settings: msg("Settings"),
   SettingsEnvironments: msg("Environments"),
+  SettingsAttestation: msg("Attestation"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsEnvironmentNewThreads: msg("Threads"),
   SettingsEnvironmentSourceControl: msg("Source control & issues"),
@@ -257,6 +259,11 @@ const SETTINGS_SCREENS = {
   SettingsEnvironments: createNativeStackScreen({
     screen: SettingsEnvironmentsRouteScreen,
     linking: "settings/environments",
+    options: settingsPage(),
+  }),
+  SettingsAttestation: createNativeStackScreen({
+    screen: SettingsAttestationRouteScreen,
+    linking: "settings/attestation",
     options: settingsPage(),
   }),
   SettingsEnvironmentDetail: createNativeStackScreen({
@@ -679,7 +686,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     Thread: createNativeStackScreen({
       screen: ThreadRouteScreen,
-      linking: { path: "threads/:environmentId?/:threadId?", alias: ["new/draft"] },
+      linking: { path: "threads/:environmentId?/:threadId?", alias: ["new/draft", "new/scratch"] },
       options: pageRoute({ duoMinimize: "onScrollUp" }),
     }),
     NewTaskProject: createNativeStackScreen({

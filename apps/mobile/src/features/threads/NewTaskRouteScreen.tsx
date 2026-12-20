@@ -239,6 +239,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const scratchOption =
     reservedDestinationProject === null
       ? resolveNewTaskScratchOption({
+          projects,
           environments: connectedEnvironments,
           serverConfigs,
           selectedEnvironmentId,
@@ -314,6 +315,10 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
 
   async function startScratch(): Promise<void> {
     if (!canStartScratch || !scratchOption || pendingScratchRef.current) return;
+    if (scratchOption.project) {
+      await selectProject(scratchOption.project);
+      return;
+    }
     const environmentId = scratchOption.environmentId;
     const request = new AbortController();
     pendingScratchRef.current = request;

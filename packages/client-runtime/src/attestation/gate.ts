@@ -20,6 +20,7 @@ export {
   decideAttestationVersion,
   sameReviewedVersion,
   registerDeviceVersionOperations,
+  subscribeDeviceVersionOperations,
   canConfigureAttestationAuthentication,
   configureAttestationAuthentication,
   type DeviceVersionOperations,

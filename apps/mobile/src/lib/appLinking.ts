@@ -60,13 +60,35 @@ const CLOUD_ONLY_LINK_PATH =
  */
 export const FILE_PATH_LINK_PARAM = ":path(.+)";
 
+let scratchDraftRequestSequence = 0;
+
 /** Keep the published draft URLs while using the root thread screen. */
 export function restoreDraftLinkState(
   state: PartialState<NavigationState> | undefined,
   path: string,
 ) {
   const pathname = path.split("?")[0]?.replace(/^\/+|\/+$/g, "");
-  if (!state || !pathname || !/^new\/draft(?:\/|$)/.test(pathname)) return state;
+  if (!state || !pathname) return state;
+  if (pathname === "new/scratch") {
+    const target = state.routes.at(-1);
+    if (!target) return state;
+    const rawParams = (target.params ?? {}) as { readonly [param: string]: unknown };
+    const rawDictate = Array.isArray(rawParams.dictate) ? rawParams.dictate[0] : rawParams.dictate;
+    const dictate = rawDictate === "1" || rawDictate === "true" ? "1" : undefined;
+    const routes = state.routes.slice(0, -1);
+    routes.push({
+      name: "Thread",
+      params: {
+        draft: {
+          requestId: `scratch-${++scratchDraftRequestSequence}`,
+          scratch: "1",
+          ...(dictate ? { dictate } : {}),
+        },
+      },
+    });
+    return { ...state, index: routes.length - 1, routes };
+  }
+  if (!/^new\/draft(?:\/|$)/.test(pathname)) return state;
   const target = state.routes.at(-1);
   if (!target) return state;
   // The draft screen checks out its branch on mount; the checkout comes from the draft, not the link.

@@ -12,6 +12,7 @@ import {
   resolveDraftProjectSelection,
   resolveEnvironmentProjectMatch,
   resolveNewTaskScratchOption,
+  resolveScratchDraftTarget,
 } from "./new-task-project-selection";
 
 function makeProject(
@@ -275,6 +276,10 @@ describe("resolveNewTaskScratchOption", () => {
   const environmentId = EnvironmentId.make("environment");
   const otherId = EnvironmentId.make("other");
 
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("keeps the selected environment when every offering environment is connected", () => {
     expect(
       resolveNewTaskScratchOption({
@@ -289,5 +294,177 @@ describe("resolveNewTaskScratchOption", () => {
         selectedEnvironmentId: environmentId,
       }),
     ).toEqual({ environmentId, ready: true });
+  });
+
+  it("activates immediately while connecting or offline when a cached scratch project exists", () => {
+    const cached = makeProject("scratch-1", environmentId, {
+      title: "No project",
+      workspaceRoot: "/scratch",
+    });
+    expect(
+      resolveNewTaskScratchOption({
+        projects: [cached],
+        environments: [{ environmentId, connectionState: "connecting" }],
+        serverConfigs: new Map([[environmentId, { scratchWorkspaceRoot: "/scratch" }]]),
+        selectedEnvironmentId: null,
+      }),
+    ).toEqual({ environmentId, project: cached, ready: true });
+
+    expect(
+      resolveNewTaskScratchOption({
+        projects: [cached],
+        environments: [{ environmentId, connectionState: "offline" }],
+        serverConfigs: new Map([[environmentId, { scratchWorkspaceRoot: "/scratch" }]]),
+        selectedEnvironmentId: null,
+      }),
+    ).toEqual({ environmentId, project: cached, ready: true });
+  });
+
+  it("keeps the preferred default host while reconnecting if its scratch project is cached", () => {
+    vi.stubEnv("EXPO_PUBLIC_T3_DEFAULT_THREAD_ENVIRONMENT_ID", otherId);
+    const otherScratch = makeProject("scratch-other", otherId, {
+      title: "No project",
+      workspaceRoot: "/other-scratch",
+    });
+    const envScratch = makeProject("scratch-env", environmentId, {
+      title: "No project",
+      workspaceRoot: "/scratch",
+    });
+    expect(
+      resolveNewTaskScratchOption({
+        projects: [envScratch, otherScratch],
+        environments: [
+          { environmentId, connectionState: "connected" },
+          { environmentId: otherId, connectionState: "connecting" },
+        ],
+        serverConfigs: new Map([
+          [environmentId, { scratchWorkspaceRoot: "/scratch" }],
+          [otherId, { scratchWorkspaceRoot: "/other-scratch" }],
+        ]),
+        selectedEnvironmentId: environmentId,
+      }),
+    ).toEqual({ environmentId: otherId, project: otherScratch, ready: true });
+  });
+
+  it("stays disabled while disconnected only when no cached scratch project exists yet", () => {
+    expect(
+      resolveNewTaskScratchOption({
+        projects: [],
+        environments: [{ environmentId, connectionState: "connecting" }],
+        serverConfigs: new Map([[environmentId, { scratchWorkspaceRoot: "/scratch" }]]),
+        selectedEnvironmentId: null,
+      }),
+    ).toEqual({ environmentId, ready: false });
+  });
+});
+
+describe("resolveScratchDraftTarget", () => {
+  const proId = EnvironmentId.make("pro");
+  const vmId = EnvironmentId.make("turing-cloud");
+  const proScratch = makeProject("pro-scratch", proId, {
+    title: "No project",
+    workspaceRoot: "/pro/scratch",
+  });
+  const vmScratch = makeProject("vm-scratch", vmId, {
+    title: "No project",
+    workspaceRoot: "/vm/scratch",
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("waits while catalog or shell caches are still loading", () => {
+    expect(
+      resolveScratchDraftTarget({
+        projects: [proScratch],
+        environments: [{ environmentId: proId, connectionState: "connected" }],
+        serverConfigs: new Map([[proId, { scratchWorkspaceRoot: "/pro/scratch" }]]),
+        threads: [],
+        waitingForCatalog: true,
+        hasConnectingEnvironment: false,
+      }),
+    ).toEqual({ kind: "waiting" });
+  });
+
+  it("returns the preferred default host's cached scratch project immediately even while connecting", () => {
+    vi.stubEnv("EXPO_PUBLIC_T3_DEFAULT_THREAD_ENVIRONMENT_ID", vmId);
+    expect(
+      resolveScratchDraftTarget({
+        projects: [proScratch, vmScratch],
+        environments: [
+          { environmentId: proId, connectionState: "connected" },
+          { environmentId: vmId, connectionState: "connecting" },
+        ],
+        serverConfigs: new Map([
+          [proId, { scratchWorkspaceRoot: "/pro/scratch" }],
+          [vmId, { scratchWorkspaceRoot: "/vm/scratch" }],
+        ]),
+        threads: [{ environmentId: proId, updatedAt: "2026-12-20T09:00:00.000Z" }],
+        waitingForCatalog: false,
+        hasConnectingEnvironment: true,
+      }),
+    ).toEqual({ kind: "project", project: vmScratch });
+  });
+
+  it("picks the most recently active connected environment when no default host is set", () => {
+    expect(
+      resolveScratchDraftTarget({
+        projects: [proScratch, vmScratch],
+        environments: [
+          { environmentId: proId, connectionState: "connected" },
+          { environmentId: vmId, connectionState: "connected" },
+        ],
+        serverConfigs: new Map([
+          [proId, { scratchWorkspaceRoot: "/pro/scratch" }],
+          [vmId, { scratchWorkspaceRoot: "/vm/scratch" }],
+        ]),
+        threads: [
+          { environmentId: proId, updatedAt: "2026-12-19T09:00:00.000Z" },
+          { environmentId: vmId, updatedAt: "2026-12-20T09:00:00.000Z" },
+        ],
+        waitingForCatalog: false,
+        hasConnectingEnvironment: false,
+      }),
+    ).toEqual({ kind: "project", project: vmScratch });
+  });
+
+  it("requests openScratch when a connected environment offers scratch without a cached project yet", () => {
+    expect(
+      resolveScratchDraftTarget({
+        projects: [],
+        environments: [{ environmentId: proId, connectionState: "connected" }],
+        serverConfigs: new Map([[proId, { scratchWorkspaceRoot: "/pro/scratch" }]]),
+        threads: [],
+        waitingForCatalog: false,
+        hasConnectingEnvironment: false,
+      }),
+    ).toEqual({ kind: "openScratch", environmentId: proId });
+  });
+
+  it("falls back to a cached offline scratch project once connections settle", () => {
+    expect(
+      resolveScratchDraftTarget({
+        projects: [proScratch],
+        environments: [{ environmentId: proId, connectionState: "offline" }],
+        serverConfigs: new Map([[proId, { scratchWorkspaceRoot: "/pro/scratch" }]]),
+        threads: [],
+        waitingForCatalog: false,
+        hasConnectingEnvironment: false,
+      }),
+    ).toEqual({ kind: "project", project: proScratch });
+  });
+
+  it("reports unavailable when settled with no scratch-capable environment", () => {
+    expect(
+      resolveScratchDraftTarget({
+        projects: [],
+        environments: [{ environmentId: proId, connectionState: "offline" }],
+        serverConfigs: new Map(),
+        threads: [],
+        waitingForCatalog: false,
+        hasConnectingEnvironment: false,
+      }),
+    ).toEqual({ kind: "unavailable" });
   });
 });

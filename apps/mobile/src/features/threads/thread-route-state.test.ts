@@ -2,7 +2,9 @@ import * as NodeModule from "node:module";
 import { describe, expect, it } from "vite-plus/test";
 import {
   draftRouteIdentity,
+  isAutoDictateDraft,
   isDraftThreadRoute,
+  isScratchDraftShortcut,
   submittedThreadParams,
 } from "./thread-route-state";
 
@@ -66,4 +68,20 @@ it("starts a fresh controller for repeated new-task requests in the same project
   expect(draftRouteIdentity({ ...project, requestId: "first" })).not.toBe(
     draftRouteIdentity({ ...project, requestId: "second" }),
   );
+});
+
+describe("scratch and dictation draft route helpers", () => {
+  it("recognizes scratch shortcuts and auto-dictate flags", () => {
+    expect(isScratchDraftShortcut({ scratch: "1", requestId: "scratch-1" })).toBe(true);
+    expect(isScratchDraftShortcut({ scratch: "1", environmentId: "env", projectId: "p" })).toBe(
+      false,
+    );
+    expect(isScratchDraftShortcut({ scratch: "1", draftId: "draft-1" })).toBe(false);
+    expect(isAutoDictateDraft({ scratch: "1", dictate: "1" })).toBe(true);
+    expect(isAutoDictateDraft({ scratch: "1", dictate: "true" })).toBe(true);
+    expect(isAutoDictateDraft({ scratch: "1" })).toBe(false);
+    expect(draftRouteIdentity({ scratch: "1" })).not.toBe(
+      draftRouteIdentity({ scratch: "1", dictate: "1" }),
+    );
+  });
 });

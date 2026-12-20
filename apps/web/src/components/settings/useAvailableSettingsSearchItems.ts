@@ -1,4 +1,10 @@
 import { useMessages } from "gt-react";
+import { useSyncExternalStore } from "react";
+import {
+  canConfigureAttestationAuthentication,
+  deviceSharing,
+  subscribeDeviceVersionOperations,
+} from "@t3tools/client-runtime/attestation";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
 
@@ -34,6 +40,16 @@ export function useHasMcpGatewayEnvironment() {
   );
 }
 
+/** True when this client supports device pairing or local approval setup for attestation. */
+export function useHasAttestationSettings() {
+  const sharing = useSyncExternalStore(
+    subscribeDeviceVersionOperations,
+    deviceSharing,
+    () => undefined,
+  );
+  return sharing !== undefined || canConfigureAttestationAuthentication();
+}
+
 export function useAvailableSettingsSearchItems() {
   const { environments } = useEnvironments();
   // Explicit booleans keep flags out of the filter cache so environment updates do not rebuild the list.
@@ -67,6 +83,7 @@ export function useAvailableSettingsSearchItems() {
     ) === true;
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
   const hasMcpGatewayEnvironment = useHasMcpGatewayEnvironment();
+  const hasAttestationSettings = useHasAttestationSettings();
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -102,6 +119,7 @@ export function useAvailableSettingsSearchItems() {
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
+    hasAttestationSettings,
     hasMcpGatewayEnvironment,
   });
 }

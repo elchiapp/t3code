@@ -4557,6 +4557,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRetry={attestation.retry}
         overrideAccepted={attestation.overrideAccepted}
         onRevokeOverride={attestation.revokeOverride}
+        onOpenPairingSettings={() => void navigate({ to: "/settings/attestation" })}
       />
       {dictationPill === null ? null : dictationPillHost ? (
         createPortal(dictationPill, dictationPillHost)

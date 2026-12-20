@@ -6,6 +6,7 @@ import {
   isPickableProjectMember,
   isRepositoryRootProject,
 } from "@t3tools/client-runtime/state/project-grouping";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { repositoryGroupingKeyOf, type EnvironmentId, type ServerConfig } from "@t3tools/contracts";
 import { fileBasename, foldLatinDiacritics } from "@t3tools/shared/path";
@@ -95,8 +96,10 @@ export function filterProjectScopes(
   );
 }
 
-// Cached configuration reserves the row; connection readiness only gates activation.
+// Cached scratch projects open optimistically (just like regular project rows); only a brand-new
+// scratch workspace that has never been created yet waits on a live connection for openScratch.
 export function resolveNewTaskScratchOption(input: {
+  readonly projects?: ReadonlyArray<EnvironmentProject>;
   readonly environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly connectionState: EnvironmentConnectionPhase;
@@ -104,24 +107,153 @@ export function resolveNewTaskScratchOption(input: {
   readonly serverConfigs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "scratchWorkspaceRoot">>;
   readonly selectedEnvironmentId: EnvironmentId | null;
 }) {
+  const cachedScratchFor = (environmentId: EnvironmentId) => {
+    const scratchRoot = input.serverConfigs.get(environmentId)?.scratchWorkspaceRoot;
+    return input.projects?.find(
+      (project) =>
+        project.environmentId === environmentId && isScratchProject(project, scratchRoot),
+    );
+  };
   const offering = input.environments.filter(
     (environment) =>
-      (input.serverConfigs.get(environment.environmentId)?.scratchWorkspaceRoot ?? null) !== null,
+      (input.serverConfigs.get(environment.environmentId)?.scratchWorkspaceRoot ?? null) !== null ||
+      cachedScratchFor(environment.environmentId) !== undefined,
   );
-  const ready = offering.filter(
+  const connected = offering.filter(
     (environment) =>
       availableScratchWorkspaceRoot(
         environment.connectionState,
         input.serverConfigs.get(environment.environmentId),
       ) !== null,
   );
-  const candidates = ready.length > 0 ? ready : offering;
+  const cached = offering.filter(
+    (environment) => cachedScratchFor(environment.environmentId) !== undefined,
+  );
   const preferred = defaultThreadHost();
+  const preferredConnectingCached = preferred
+    ? cached.find(
+        (candidate) =>
+          candidate.environmentId === preferred && candidate.connectionState === "connecting",
+      )
+    : undefined;
+  const ready = connected.length > 0 ? connected : cached;
+  const candidates = ready.length > 0 ? ready : offering;
   const environment =
-    ready.find((candidate) => candidate.environmentId === preferred) ??
+    connected.find((candidate) => candidate.environmentId === preferred) ??
+    preferredConnectingCached ??
     candidates.find((candidate) => candidate.environmentId === input.selectedEnvironmentId) ??
+    candidates.find((candidate) => candidate.environmentId === preferred) ??
     candidates[0];
-  return environment ? { environmentId: environment.environmentId, ready: ready.length > 0 } : null;
+  if (!environment) return null;
+  const project = cachedScratchFor(environment.environmentId);
+  const isConnected = connected.some(
+    (candidate) => candidate.environmentId === environment.environmentId,
+  );
+  return {
+    environmentId: environment.environmentId,
+    ...(project ? { project } : {}),
+    ready: isConnected || project !== undefined,
+  };
+}
+
+export type ScratchDraftTargetResolution =
+  | { readonly kind: "project"; readonly project: EnvironmentProject }
+  | { readonly kind: "openScratch"; readonly environmentId: EnvironmentId }
+  | { readonly kind: "waiting" }
+  | { readonly kind: "unavailable" };
+
+/**
+ * Resolves the target "No project" (scratch) project for a direct scratch launch shortcut.
+ * Uses a cached scratch project immediately when available, otherwise opens scratch on the
+ * best connected environment, or waits while connections/caches are still hydrating.
+ */
+export function resolveScratchDraftTarget(input: {
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly connectionState: EnvironmentConnectionPhase;
+  }>;
+  readonly serverConfigs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "scratchWorkspaceRoot">>;
+  readonly threads: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly updatedAt: string;
+  }>;
+  readonly waitingForCatalog: boolean;
+  readonly hasConnectingEnvironment: boolean;
+}): ScratchDraftTargetResolution {
+  if (input.waitingForCatalog) return { kind: "waiting" };
+
+  const findScratchProject = (environmentId: EnvironmentId) => {
+    const scratchRoot = input.serverConfigs.get(environmentId)?.scratchWorkspaceRoot;
+    return input.projects.find(
+      (project) =>
+        project.environmentId === environmentId && isScratchProject(project, scratchRoot),
+    );
+  };
+
+  const canOpenScratch = (environment: {
+    readonly environmentId: EnvironmentId;
+    readonly connectionState: EnvironmentConnectionPhase;
+  }) =>
+    availableScratchWorkspaceRoot(
+      environment.connectionState,
+      input.serverConfigs.get(environment.environmentId),
+    ) !== null;
+
+  const preferred = defaultThreadHost();
+  const preferredEnv = preferred
+    ? input.environments.find((environment) => environment.environmentId === preferred)
+    : undefined;
+  if (
+    preferredEnv &&
+    (preferredEnv.connectionState === "connected" || preferredEnv.connectionState === "connecting")
+  ) {
+    const cached = findScratchProject(preferredEnv.environmentId);
+    if (cached) return { kind: "project", project: cached };
+    if (canOpenScratch(preferredEnv)) {
+      return { kind: "openScratch", environmentId: preferredEnv.environmentId };
+    }
+    if (preferredEnv.connectionState === "connecting") return { kind: "waiting" };
+  }
+
+  const latestActivity = new Map<EnvironmentId, string>();
+  for (const thread of input.threads) {
+    if (thread.updatedAt > (latestActivity.get(thread.environmentId) ?? "")) {
+      latestActivity.set(thread.environmentId, thread.updatedAt);
+    }
+  }
+  const ranked = [...input.environments].sort((left, right) => {
+    const leftPreferred = left.environmentId === preferred ? 0 : 1;
+    const rightPreferred = right.environmentId === preferred ? 0 : 1;
+    if (leftPreferred !== rightPreferred) return leftPreferred - rightPreferred;
+    const leftActivity = latestActivity.get(left.environmentId) ?? "";
+    const rightActivity = latestActivity.get(right.environmentId) ?? "";
+    return rightActivity.localeCompare(leftActivity);
+  });
+
+  for (const environment of ranked) {
+    if (environment.connectionState !== "connected") continue;
+    const cached = findScratchProject(environment.environmentId);
+    if (cached) return { kind: "project", project: cached };
+    if (canOpenScratch(environment)) {
+      return { kind: "openScratch", environmentId: environment.environmentId };
+    }
+  }
+
+  for (const environment of ranked) {
+    if (environment.connectionState !== "connecting") continue;
+    const cached = findScratchProject(environment.environmentId);
+    if (cached) return { kind: "project", project: cached };
+  }
+
+  if (input.hasConnectingEnvironment) return { kind: "waiting" };
+
+  for (const environment of ranked) {
+    const cached = findScratchProject(environment.environmentId);
+    if (cached) return { kind: "project", project: cached };
+  }
+
+  return { kind: "unavailable" };
 }
 
 /** A workspace root's folder name on any host OS. Empty placeholder roots and drive roots have none. */

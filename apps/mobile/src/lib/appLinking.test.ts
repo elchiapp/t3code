@@ -211,6 +211,64 @@ describe("draft deep links", () => {
     expect(restoreDraftLinkState(state, "/new")).toBe(state);
     expect(restoreDraftLinkState(undefined, "/new/draft")).toBeUndefined();
   });
+
+  it("opens /new/scratch and /new/scratch?dictate=1 as distinct scratch drafts on Thread", () => {
+    const first = restoreDraftLinkState(
+      { routes: [{ name: "Home" }, { name: "Thread", params: {} }] },
+      "/new/scratch",
+    );
+    const second = restoreDraftLinkState(
+      { routes: [{ name: "Home" }, { name: "Thread", params: { dictate: "1" } }] },
+      "/new/scratch?dictate=1",
+    );
+    expect(first).toEqual({
+      index: 1,
+      routes: [
+        { name: "Home" },
+        { name: "Thread", params: { draft: { requestId: expect.any(String), scratch: "1" } } },
+      ],
+    });
+    expect(second).toEqual({
+      index: 1,
+      routes: [
+        { name: "Home" },
+        {
+          name: "Thread",
+          params: { draft: { requestId: expect.any(String), scratch: "1", dictate: "1" } },
+        },
+      ],
+    });
+    const firstId = (first?.routes[1]?.params as { draft?: { requestId?: string } })?.draft
+      ?.requestId;
+    const secondId = (second?.routes[1]?.params as { draft?: { requestId?: string } })?.draft
+      ?.requestId;
+    expect(firstId).not.toBe(secondId);
+  });
+
+  it("parses /new/scratch?dictate=1 through React Navigation alias routing", () => {
+    const { getStateFromPath } = NodeModule.createRequire(
+      NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
+    )("@react-navigation/core") as {
+      readonly getStateFromPath: typeof import("@react-navigation/native").getStateFromPath;
+    };
+    const parsed = getStateFromPath("/new/scratch?dictate=1", {
+      initialRouteName: "Home",
+      screens: {
+        Home: "",
+        Thread: { path: "threads/:environmentId?/:threadId?", alias: ["new/draft", "new/scratch"] },
+      },
+    });
+    expect(restoreDraftLinkState(parsed, "/new/scratch?dictate=1")).toEqual({
+      index: 1,
+      routes: [
+        { name: "Home" },
+        {
+          name: "Thread",
+          params: { draft: { requestId: expect.any(String), scratch: "1", dictate: "1" } },
+        },
+      ],
+    });
+  });
 });
 
 describe("nested link routes", () => {

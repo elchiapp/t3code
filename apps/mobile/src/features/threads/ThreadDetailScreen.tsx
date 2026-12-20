@@ -261,6 +261,7 @@ export interface ThreadDetailScreenProps {
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
+    readonly autoDictateKey?: string;
   };
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly canOperateThread: boolean;
@@ -2183,6 +2184,7 @@ function ThreadDetailBody(
                                 : null
                         }
                         interactionLocked={props.draftMode?.interactionLocked}
+                        autoDictateKey={props.draftMode?.autoDictateKey}
                         draftKey={props.composerDraftKey ?? undefined}
                         followUpBehavior={
                           props.activePendingApprovals.length > 0 &&

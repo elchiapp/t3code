@@ -1,27 +1,24 @@
-import { T } from "gt-react-native";
-import { useGT as useAttestationCopy } from "gt-react-native";
-import { msg } from "gt-react-native";
-import { m as resolveAttestationCopy } from "../../i18n/messages";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { msg, T, useGT as useAttestationCopy } from "gt-react-native";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Linking, Pressable, View } from "react-native";
-import type {
-  AttestationVersionReview as Review,
-  DeviceSharingRequest,
-  DeviceSharingStatus,
-} from "@t3tools/contracts";
+import type { AttestationVersionReview as Review, DeviceSharingStatus } from "@t3tools/contracts";
 import {
-  deviceSharing,
-  shareVersion,
   canReviewAttestationVersions,
   decideAttestationVersion,
+  deviceSharing,
   reviewAttestationVersions,
   sameReviewedVersion,
+  shareVersion,
+  subscribeDeviceVersionOperations,
 } from "@t3tools/client-runtime/attestation";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { m as resolveAttestationCopy } from "../../i18n/messages";
+
 function reviewNeedsRefresh(expiresAt: number): boolean {
   return expiresAt <= Date.now() + 5_000;
 }
+
 function safeLink(value: string): boolean {
   try {
     const url = new URL(value);
@@ -30,17 +27,21 @@ function safeLink(value: string): boolean {
     return false;
   }
 }
+
 const allComponents: ReadonlyArray<Review["component"]> = ["vm-firmware", "inference-release"];
+
 function reviewName(review: Review) {
   return review.component === "vm-firmware"
     ? resolveAttestationCopy(msg("Private server"))
     : review.vendor;
 }
+
 function versionChange(review: Review) {
   return review.previousVersion && review.previousVersion !== review.version
     ? `${review.previousVersion} → ${review.version}`
     : resolveAttestationCopy(msg`Version ${review.version}`);
 }
+
 export function VersionReview({
   origin,
   onChanged,
@@ -65,52 +66,44 @@ export function VersionReview({
   const generation = useRef(0);
   const inspected = useRef(false);
   const previousApproval = useRef(false);
-  const sharing = deviceSharing();
+  const sharing = useSyncExternalStore(
+    subscribeDeviceVersionOperations,
+    deviceSharing,
+    () => undefined,
+  );
+  const available = useSyncExternalStore(
+    subscribeDeviceVersionOperations,
+    canReviewAttestationVersions,
+    () => false,
+  );
   const [linked, setLinked] = useState<DeviceSharingStatus | null>(null);
-  const [sharingError, setSharingError] = useState(false);
-  const [removing, setRemoving] = useState<string | null>(null);
-  const activeTargets = linked?.peers.filter((d) => d.ready) ?? [];
+  const activeTargets = linked?.peers.filter((peer) => peer.ready) ?? [];
   const sharedRequest = useRef(0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- While the shield is visible, reflect discoveries and expiring peer requests from the device verifier.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reflects whether paired devices are online so multi-device approval can be offered.
   useEffect(() => {
-    if (!sharing || busy || sharingError) return;
-    const generation = ++sharedRequest.current;
+    if (!sharing || busy) return;
+    const request = ++sharedRequest.current;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const check = async () => {
+      let value: DeviceSharingStatus;
       try {
-        const value = await sharing({ action: "status" });
-        if (generation !== sharedRequest.current) return;
-        setLinked(value);
-        if (value.pairing || value.peers.length) timer = setTimeout(() => void check(), 2500);
+        value = await sharing({ action: "status" });
       } catch {
-        if (generation === sharedRequest.current) setSharingError(true);
+        if (mounted.current && request === sharedRequest.current) setLinked(null);
+        return;
       }
+      if (!mounted.current || request !== sharedRequest.current) return;
+      setLinked(value);
+      if (value.peers.length > 0) timer = setTimeout(() => void check(), 2500);
     };
     void check();
     return () => {
       sharedRequest.current++;
       clearTimeout(timer);
     };
-  }, [sharing, busy, sharingError]);
+  }, [sharing, busy]);
 
-  const manage = async (command: DeviceSharingRequest) => {
-    if (!sharing || busy) return;
-    sharedRequest.current++;
-    setBusy(true);
-    setSharingError(false);
-    setRemoving(null);
-    setMessage(null);
-    try {
-      const state = await sharing(command);
-      if (mounted.current) setLinked(state);
-    } catch {
-      if (mounted.current) setSharingError(true);
-    } finally {
-      if (mounted.current) setBusy(false);
-    }
-  };
-  const available = canReviewAttestationVersions();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Closing the review cancels native authentication and invalidates any in-flight proof lookup.
   useEffect(() => {
     mounted.current = true;
@@ -123,6 +116,7 @@ export function VersionReview({
           void decideAttestationVersion({ reviewId: review.id, action: "cancel" }).catch(() => {});
     };
   }, []);
+
   const load = useCallback(async () => {
     const request = ++generation.current;
     for (const review of current.current)
@@ -139,6 +133,7 @@ export function VersionReview({
     setReviews(next);
     return next;
   }, [origin]);
+
   const inspect = useCallback(async () => {
     setBusy(true);
     setMessage(null);
@@ -153,6 +148,7 @@ export function VersionReview({
     }
     if (mounted.current) setBusy(false);
   }, [attestationCopy, load]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Opening this panel or discovering a new pending update loads fresh native review metadata without another user click.
   useEffect(() => {
     if (!available) return;
@@ -161,67 +157,64 @@ export function VersionReview({
     previousApproval.current = needsApproval;
     if (shouldInspect) void inspect();
   }, [available, inspect, needsApproval]);
+
   const decide = async (review: Review, action: "approve" | "revoke" | "share") => {
     setBusy(true);
     setMessage(null);
     setErrorDetails(null);
     await (async () => {
-      try {
-        let selected = review;
-        if (reviewNeedsRefresh(review.expiresAt)) {
-          const fresh = await load();
-          if (!mounted.current) return;
-          if (!fresh) return;
-          const next = fresh.find((item) => item.component === review.component);
-          if (!next) {
-            setMessage(attestationCopy`This update changed. Review the new version below.`);
-            return;
-          }
-          if (!sameReviewedVersion(review, next)) {
-            setMessage(attestationCopy`This update changed. Review the new version below.`);
-            return;
-          }
-          selected = next;
-        }
-        deciding.current.add(selected.id);
-        if (action === "share") {
-          try {
-            await shareVersion(
-              selected.id,
-              activeTargets.map((d) => d.id),
-            );
-            if (mounted.current) {
-              setMessage(
-                attestationCopy`Approved here. Keep T3 open on both devices and check the receiving shield.`,
-              );
-              onChanged();
-              await load();
-            }
-          } finally {
-            deciding.current.delete(selected.id);
-          }
+      let selected = review;
+      if (reviewNeedsRefresh(review.expiresAt)) {
+        const fresh = await load();
+        if (!mounted.current || !fresh) return;
+        const next = fresh.find((item) => item.component === review.component);
+        if (!next || !sameReviewedVersion(review, next)) {
+          setMessage(attestationCopy`This update changed. Review the new version below.`);
           return;
         }
-        const result = await decideAttestationVersion({ reviewId: selected.id, action }).finally(
-          () => deciding.current.delete(selected.id),
-        );
-        if (!mounted.current) return;
-        if (result === "cancelled") setMessage(attestationCopy`Cancelled.`);
-        else setMessage(attestationCopy`Saved. Checking your connection…`);
-        if (result !== "cancelled") onChanged();
-        await load();
-      } catch (cause) {
+        selected = next;
+      }
+      deciding.current.add(selected.id);
+      if (action === "share") {
+        await (async () => {
+          await shareVersion(
+            selected.id,
+            activeTargets.map((peer) => peer.id),
+          );
+          if (mounted.current) {
+            setMessage(
+              attestationCopy`Approved here and sent to your paired devices. Keep T3 open on both devices to finish syncing.`,
+            );
+            onChanged();
+            await load();
+          }
+        })().finally(() => {
+          deciding.current.delete(selected.id);
+        });
+        return;
+      }
+      const result = await decideAttestationVersion({ reviewId: selected.id, action }).finally(() =>
+        deciding.current.delete(selected.id),
+      );
+      if (!mounted.current) return;
+      if (result === "cancelled") setMessage(attestationCopy`Cancelled.`);
+      else setMessage(attestationCopy`Saved. Checking your connection…`);
+      if (result !== "cancelled") onChanged();
+      await load();
+    })()
+      .catch(async (cause: unknown) => {
         if (mounted.current) {
           if (action === "share") setMessage(attestationCopy`Check each device before retrying.`);
           else setMessage(attestationCopy`Your approval wasn't saved. Try again or open details.`);
           setErrorDetails(cause instanceof Error ? cause.message : "Approval is unavailable.");
           await load().catch(() => {});
         }
-      }
-    })().finally(() => {
-      if (mounted.current) setBusy(false);
-    });
+      })
+      .finally(() => {
+        if (mounted.current) setBusy(false);
+      });
   };
+
   const visible = reviews.filter((review) => components.includes(review.component));
   const pending = visible.filter(
     (review) => review.approvalState !== "approved" || !review.eligible,
@@ -232,6 +225,7 @@ export function VersionReview({
 
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   if (!available) return null;
+
   const toggle = (id: string) =>
     setExpanded((previous) => {
       const next = new Set(previous);
@@ -239,24 +233,9 @@ export function VersionReview({
       else next.add(id);
       return next;
     });
-  const share = (review: Review) =>
-    !sharingError &&
-    activeTargets.length > 0 &&
-    review.eligible &&
-    (review.approvalState === "required" || review.approvalState === "approved") ? (
-      <View className="gap-1">
-        <Button
-          label={attestationCopy`Approve on paired devices`}
-          disabled={busy}
-          onPress={() => void decide(review, "share")}
-        />
-        <Text className="text-xs text-foreground-muted">
-          {activeTargets.map((d) => d.label + " · " + d.id.slice(0, 6)).join(", ")}
-        </Text>
-      </View>
-    ) : null;
+
   const details = (review: Review) => (
-    <View className="gap-2">
+    <View className="gap-2 border-t border-border/60 pt-2.5">
       <Text className="text-sm text-foreground-muted">{review.explanation}</Text>
       {review.changes.map((change) => (
         <Text key={change} className="text-sm">
@@ -271,20 +250,20 @@ export function VersionReview({
             accessibilityRole="link"
             onPress={() => void Linking.openURL(link.url)}
           >
-            <Text className="text-sm font-semibold">{link.label}</Text>
+            <Text className="text-sm font-semibold underline">{link.label}</Text>
           </Pressable>
         ))}
       <Text className="text-xs text-foreground-muted">{review.sourceAvailability}</Text>
-      <Text selectable className="text-xs">
+      <Text selectable className="text-xs text-foreground-muted">
         <T>Target:</T> {review.targetOrigin}
       </Text>
-      <Text selectable className="text-xs">
+      <Text selectable className="text-xs text-foreground-muted">
         <T>Previous fingerprint:</T> {review.previousFingerprint ?? attestationCopy`None`}
       </Text>
-      <Text selectable className="text-xs">
+      <Text selectable className="text-xs text-foreground-muted">
         <T>This fingerprint:</T> {review.fingerprint}
       </Text>
-      <Text selectable className="text-xs">
+      <Text selectable className="text-xs text-foreground-muted">
         <T>Connection or source identity:</T> {review.binding}
       </Text>
       <Text className="text-xs text-foreground-muted">
@@ -293,85 +272,110 @@ export function VersionReview({
           safe.
         </T>
       </Text>
-      {review.approvalState === "approved" && share(review)}
       {review.approvalState === "approved" && (
-        <Pressable
-          accessibilityRole="button"
-          disabled={busy}
-          onPress={() => void decide(review, "revoke")}
-          className="rounded-xl bg-card-alt px-4 py-3"
-        >
-          <Text className="text-center font-semibold">
-            <T>Revoke approval</T>
-          </Text>
-        </Pressable>
+        <View className="gap-2 pt-1">
+          {activeTargets.length > 0 && review.eligible && (
+            <Button
+              size="compact"
+              label={attestationCopy`Approve on paired devices`}
+              disabled={busy}
+              onPress={() => void decide(review, "share")}
+            />
+          )}
+          <Button
+            size="compact"
+            label={attestationCopy`Revoke approval`}
+            disabled={busy}
+            onPress={() => void decide(review, "revoke")}
+          />
+        </View>
       )}
     </View>
   );
+
   return (
     <View className="gap-3">
-      <View className="flex-row items-center justify-between gap-2">
-        <Text accessibilityRole="header" className="text-lg font-semibold">
-          {management ? attestationCopy`Saved approvals` : attestationCopy`Updates`}
-        </Text>
-        {(errorDetails || pending.some((review) => !review.eligible)) && (
+      {(errorDetails || pending.some((review) => !review.eligible)) && (
+        <View className="flex-row justify-end">
           <Pressable accessibilityRole="button" disabled={busy} onPress={() => void inspect()}>
             <Text className="text-sm font-semibold">
               {busy ? attestationCopy`Checking…` : attestationCopy`Try again`}
             </Text>
           </Pressable>
-        )}
-      </View>
+        </View>
+      )}
       {message && (
         <Text accessibilityLiveRegion="polite" className="text-sm text-foreground-muted">
           {message}
         </Text>
       )}
       {busy && reviews.length === 0 && (
-        <Text accessibilityLiveRegion="polite" className="text-sm">
+        <Text accessibilityLiveRegion="polite" className="text-sm text-foreground-muted">
           <T>Checking update information…</T>
         </Text>
       )}
       {!management && !busy && !message && reviews.length > 0 && pending.length === 0 && (
-        <Text className="text-sm">
+        <Text className="text-sm text-foreground-muted">
           <T>No updates need approval.</T>
         </Text>
       )}
       {pending.map((review) => (
-        <View key={review.id} className="gap-3 rounded-xl border border-border p-3">
-          <Text accessibilityRole="header" className="font-semibold">
-            {reviewName(review)} {review.eligible ? "update" : attestationCopy`needs attention`}
-          </Text>
-          <Text className="text-sm font-semibold">{versionChange(review)}</Text>
-          <Text className="text-sm">
-            {review.eligible
-              ? attestationCopy`The identity checks passed. Approve this version to continue.`
-              : attestationCopy`We couldn't verify this version. Check again or open details.`}
-          </Text>
-          {review.approvalState !== "approved" && (
-            <Button
-              label={
-                activeTargets.length
-                  ? attestationCopy`Approve here`
-                  : attestationCopy`Approve update`
-              }
-              tone="contrast"
-              disabled={busy || !review.eligible}
-              onPress={() => void decide(review, "approve")}
-            />
-          )}
-          {share(review)}
-          {review.eligible && (
-            <Text className="text-xs text-foreground-muted">
-              <T>Your device will ask you to confirm your identity.</T>
+        <View key={review.id} className="gap-3 rounded-xl border border-border bg-card p-3.5">
+          <View className="gap-1">
+            <View className="flex-row flex-wrap items-baseline justify-between gap-2">
+              <Text accessibilityRole="header" className="text-base font-semibold">
+                {reviewName(review)}
+              </Text>
+              <Text className="font-mono text-xs text-foreground-muted">
+                {versionChange(review)}
+              </Text>
+            </View>
+            <Text className="text-sm text-foreground-muted">
+              {review.eligible
+                ? attestationCopy`Identity checks passed. Confirm on your device to continue.`
+                : attestationCopy`We couldn't verify this version. Check again or open details.`}
             </Text>
+          </View>
+          {review.approvalState !== "approved" && (
+            <View className="gap-2">
+              {activeTargets.length > 0 && review.eligible ? (
+                <>
+                  <Button
+                    label={attestationCopy`Approve on paired devices`}
+                    tone="contrast"
+                    fullWidth
+                    disabled={busy || !review.eligible}
+                    onPress={() => void decide(review, "share")}
+                  />
+                  <Button
+                    label={attestationCopy`Approve here`}
+                    fullWidth
+                    disabled={busy || !review.eligible}
+                    onPress={() => void decide(review, "approve")}
+                  />
+                  <Text className="text-xs text-foreground-muted">
+                    {activeTargets
+                      .map((peer) => `${peer.label} · ${peer.id.slice(0, 6)}`)
+                      .join(", ")}
+                  </Text>
+                </>
+              ) : (
+                <Button
+                  label={attestationCopy`Approve update`}
+                  tone="contrast"
+                  fullWidth
+                  disabled={busy || !review.eligible}
+                  onPress={() => void decide(review, "approve")}
+                />
+              )}
+            </View>
           )}
           <Pressable
             accessibilityRole="button"
             accessibilityState={{ expanded: expanded.has(review.id) }}
             onPress={() => toggle(review.id)}
           >
-            <Text className="text-sm font-semibold">
+            <Text className="text-xs font-semibold text-foreground-muted">
               <T>Update details</T>
             </Text>
           </Pressable>
@@ -384,120 +388,22 @@ export function VersionReview({
             accessibilityRole="button"
             accessibilityState={{ expanded: expanded.has(review.id) }}
             onPress={() => toggle(review.id)}
+            className="flex-row items-center justify-between gap-2"
           >
-            <Text className="font-semibold">
-              {reviewName(review)} · {review.version} <T>· Approved</T>
+            <Text className="flex-1 text-sm font-semibold">
+              {reviewName(review)} · {review.version}
+            </Text>
+            <Text className="text-xs text-foreground-muted">
+              <T>Approved</T>
             </Text>
           </Pressable>
           {expanded.has(review.id) && details(review)}
         </View>
       ))}
-      {sharing && (linked || sharingError) && (
-        <View className="gap-3 border-t border-border pt-3">
-          <Text className="font-semibold">
-            <T>Paired devices</T>
-          </Text>
-          {sharingError ? (
-            <>
-              <Text>
-                <T>Check your device lock and connection. Local approval is still available.</T>
-              </Text>
-              <Button
-                label={attestationCopy`Try again`}
-                disabled={busy}
-                onPress={() => void manage({ action: "status" })}
-              />
-            </>
-          ) : (
-            linked && (
-              <>
-                {linked.peers.map((peer) => (
-                  <View
-                    key={peer.id}
-                    className="flex-row flex-wrap items-center justify-between gap-1"
-                  >
-                    <View>
-                      <Text>
-                        {peer.label} · {peer.id.slice(0, 6)}
-                      </Text>
-                      <Text className="text-xs text-foreground-muted">
-                        {peer.ready ? <T>Ready</T> : <T>Waiting for device</T>}
-                      </Text>
-                    </View>
-                    {removing === peer.id ? (
-                      <View className="flex-row gap-1">
-                        <Button
-                          size="compact"
-                          tone="danger"
-                          label={attestationCopy`Unpair here`}
-                          disabled={busy}
-                          onPress={() => void manage({ action: "unpair", id: peer.id })}
-                        />
-                        <Button
-                          size="compact"
-                          label={attestationCopy`Cancel`}
-                          onPress={() => setRemoving(null)}
-                        />
-                      </View>
-                    ) : (
-                      <Button
-                        size="compact"
-                        tone="text"
-                        label={attestationCopy`Unpair…`}
-                        disabled={busy}
-                        onPress={() => setRemoving(peer.id)}
-                      />
-                    )}
-                  </View>
-                ))}
-                {linked.pairing ? (
-                  <>
-                    <Text className="text-sm">
-                      <T>Open Pair devices on both devices. Only trust matching codes.</T>
-                    </Text>
-                    {linked.offers.map((peer) => (
-                      <View key={peer.id} className="gap-2 rounded-xl border border-border p-3">
-                        <Text>
-                          {peer.label} · {peer.id.slice(0, 6)}
-                        </Text>
-                        <Text
-                          selectable
-                          className="rounded-lg bg-card-alt py-2 text-center font-mono text-sm"
-                        >
-                          {peer.code.replace(/^(.{19}) /, "$1\n")}
-                        </Text>
-                        <Button
-                          label={attestationCopy`Codes match · Trust device`}
-                          tone="contrast"
-                          disabled={busy}
-                          onPress={() =>
-                            void manage({ action: "trust", id: peer.id, code: peer.code })
-                          }
-                        />
-                      </View>
-                    ))}
-                    <Button
-                      label={attestationCopy`Stop pairing`}
-                      disabled={busy}
-                      onPress={() => void manage({ action: "stop" })}
-                    />
-                  </>
-                ) : (
-                  <Button
-                    label={attestationCopy`Pair devices`}
-                    disabled={busy || linked.peers.length >= 6}
-                    onPress={() => void manage({ action: "start" })}
-                  />
-                )}
-              </>
-            )
-          )}
-        </View>
-      )}
       {errorDetails && (
         <View className="gap-2">
           <Pressable accessibilityRole="button" onPress={() => toggle("error")}>
-            <Text className="text-sm font-semibold">
+            <Text className="text-xs font-semibold text-foreground-muted">
               <T>Error details</T>
             </Text>
           </Pressable>

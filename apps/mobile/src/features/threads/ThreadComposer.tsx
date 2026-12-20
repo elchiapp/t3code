@@ -5,6 +5,7 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { openSettings as openSettingsPage } from "../settings/settings-navigation";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
@@ -120,6 +121,7 @@ import {
   ComposerDictationLevelPill,
   VoiceWaveform,
 } from "../voice-input/ComposerDictationControl";
+import { useAutoStartDictation } from "../voice-input/useAutoStartDictation";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
@@ -167,6 +169,7 @@ export interface ThreadComposerProps {
   readonly projectCwd: string | null;
   readonly sendBlockedReason?: string | null;
   readonly interactionLocked?: boolean;
+  readonly autoDictateKey?: string;
   readonly draftKey?: string;
   readonly queuedEdit?: {
     readonly edit: QueuedRunEdit;
@@ -478,6 +481,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
   const isSubmissionLocked =
     props.interactionLocked === true || queuedEdit?.saving === true || voiceInput.blocksSubmission;
+  useAutoStartDictation({
+    autoDictateKey: props.autoDictateKey,
+    isAvailable: voiceInput.isAvailable,
+    phase: voiceInput.state.phase,
+    disabled: isSubmissionLocked,
+    hidden: props.hidden,
+    draftHasText: draftMessage.trim().length > 0,
+    onStart: voiceInput.start,
+  });
   const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state, messages);
   const isRecordingDictation = voiceInput.state.phase === "recording";
   // The bars stand in for an empty draft until the transcript lands, so stopping never flashes the
@@ -865,6 +877,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           retry={attestation.retry}
           overrideAccepted={attestation.overrideAccepted}
           revokeOverride={attestation.revokeOverride}
+          onOpenPairingSettings={() => openSettingsPage(navigation, "SettingsAttestation")}
         />
         {showsCommandMenu && composerMenu.trigger ? (
           <ComposerPopoverAnchor>

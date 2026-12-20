@@ -2,6 +2,8 @@ export type NewTaskDraftRouteParams = {
   readonly requestId?: string;
   readonly environmentId?: string | string[];
   readonly projectId?: string | string[];
+  readonly scratch?: string | string[];
+  readonly dictate?: string | string[];
   readonly branch?: string | null;
   readonly worktreePath?: string | null;
   readonly title?: string | string[];
@@ -9,6 +11,24 @@ export type NewTaskDraftRouteParams = {
   readonly draftId?: string | string[];
   readonly incomingShareId?: string | string[];
 };
+
+function firstParam(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+export function isScratchDraftShortcut(draft: NewTaskDraftRouteParams): boolean {
+  return (
+    firstParam(draft.scratch) === "1" &&
+    !firstParam(draft.environmentId) &&
+    !firstParam(draft.projectId) &&
+    !firstParam(draft.draftId)
+  );
+}
+
+export function isAutoDictateDraft(draft: NewTaskDraftRouteParams): boolean {
+  const value = firstParam(draft.dictate);
+  return value === "1" || value === "true";
+}
 
 export function isDraftThreadRoute(
   route:
@@ -28,14 +48,15 @@ export function submittedThreadParams(environmentId: string, threadId: string) {
 }
 
 export function draftRouteIdentity(draft: NewTaskDraftRouteParams): string {
-  const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
   return JSON.stringify([
     draft.requestId,
-    first(draft.draftId),
-    first(draft.environmentId),
-    first(draft.projectId),
+    firstParam(draft.draftId),
+    firstParam(draft.environmentId),
+    firstParam(draft.projectId),
+    firstParam(draft.scratch),
+    firstParam(draft.dictate),
     draft.branch ?? null,
     draft.worktreePath ?? null,
-    first(draft.incomingShareId),
+    firstParam(draft.incomingShareId),
   ]);
 }

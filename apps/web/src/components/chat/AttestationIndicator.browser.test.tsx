@@ -1,10 +1,17 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import type { AttestationStatus } from "@t3tools/contracts";
+
+// The popup sits above the dialog's backdrop only with the app's styles.
+import "~/index.css";
+
 import { render } from "../../../test/render";
 import { AttestationIndicator } from "./AttestationIndicator";
 import { useOriginAttestation } from "../../attestation/useOriginAttestation";
-import { clientAttestation } from "@t3tools/client-runtime/attestation";
+import {
+  clientAttestation,
+  registerDeviceVersionOperations,
+} from "@t3tools/client-runtime/attestation";
 
 function SubscribedComposer() {
   const attestation = useOriginAttestation("https://vm.example:8446", "fixture-thread");
@@ -264,5 +271,51 @@ describe("attestation status in the composer", () => {
     await expect
       .element(screen.getByRole("button", { name: /Verification expired/ }))
       .toBeVisible();
+  });
+
+  it("opens as a modal dialog with a shortcut link to pairing settings instead of inline pairing controls", async () => {
+    const openPairing = vi.fn();
+    let peers: Array<{ label: "iPhone"; id: string; code: string; ready: boolean }> = [];
+    const unregister = registerDeviceVersionOperations({
+      review: async () => [],
+      decide: async () => "cancelled",
+      deviceSharing: async () => ({
+        pairing: false,
+        online: true,
+        peers,
+        offers: [],
+      }),
+    });
+    try {
+      await using screen = await render(
+        <AttestationIndicator
+          status={state("verified")}
+          canSend
+          onRetry={() => {}}
+          onOpenPairingSettings={openPairing}
+        />,
+      );
+      await screen.getByRole("button", { name: "Attestation incomplete" }).click();
+      await expect.element(page.getByRole("dialog")).toBeVisible();
+      await expect
+        .element(page.getByRole("button", { name: "Pair devices", exact: true }))
+        .not.toBeInTheDocument();
+      const shortcut = page.getByRole("button", {
+        name: "Pair multiple devices for easier attestation",
+        exact: true,
+      });
+      await expect.element(shortcut).toBeVisible();
+      await shortcut.click();
+      expect(openPairing).toHaveBeenCalledOnce();
+      await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+
+      peers = [{ label: "iPhone", id: "abcdef123456", code: "", ready: true }];
+      await screen.getByRole("button", { name: "Attestation incomplete" }).click();
+      await expect
+        .element(page.getByRole("button", { name: "Manage paired devices (1)", exact: true }))
+        .toBeVisible();
+    } finally {
+      unregister();
+    }
   });
 });

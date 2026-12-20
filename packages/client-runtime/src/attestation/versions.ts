@@ -15,6 +15,18 @@ export interface DeviceVersionOperations {
 
 let registered: DeviceVersionOperations | undefined;
 const pending = new Map<string, DeviceVersionOperations>();
+const listeners = new Set<() => void>();
+
+function notifyOperationListeners() {
+  for (const listener of listeners) listener();
+}
+
+export function subscribeDeviceVersionOperations(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 function desktopBridge(): DesktopBridge | undefined {
   return (globalThis as { window?: { desktopBridge?: DesktopBridge } }).window?.desktopBridge;
@@ -52,6 +64,7 @@ export function registerDeviceVersionOperations(next: DeviceVersionOperations): 
     }
   }
   registered = next;
+  notifyOperationListeners();
   return () => {
     if (registered !== next) return;
     registered = undefined;
@@ -60,6 +73,7 @@ export function registerDeviceVersionOperations(next: DeviceVersionOperations): 
       pending.delete(reviewId);
       void owner.decide({ reviewId, action: "cancel" }).catch(() => {});
     }
+    notifyOperationListeners();
   };
 }
 

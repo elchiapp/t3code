@@ -95,8 +95,13 @@ import {
 } from "../terminal/terminalLaunchContext";
 import type { ThreadDetailScreenProps } from "./ThreadDetailScreen";
 import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./ThreadScreenHost";
-import { draftRouteIdentity } from "./thread-route-state";
+import {
+  draftRouteIdentity,
+  isAutoDictateDraft,
+  isScratchDraftShortcut,
+} from "./thread-route-state";
 import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
+import { ScratchDraftRouteScreen } from "./ScratchDraftRouteScreen";
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
 import { ThreadAgentsSheet, useThreadHasSubagents } from "./ThreadAgentsSheet";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
@@ -461,10 +466,18 @@ export function ThreadRouteScreen(props: ThreadRouteScreenProps) {
   return (
     <ThreadScreenHost>
       {props.route.params?.draft ? (
-        <NewTaskDraftRouteScreen
-          key={draftRouteIdentity(props.route.params.draft)}
-          route={{ ...props.route, params: props.route.params.draft }}
-        />
+        isScratchDraftShortcut(props.route.params.draft) ? (
+          <ScratchDraftRouteScreen
+            key={draftRouteIdentity(props.route.params.draft)}
+            requestId={props.route.params.draft.requestId}
+            autoDictate={isAutoDictateDraft(props.route.params.draft)}
+          />
+        ) : (
+          <NewTaskDraftRouteScreen
+            key={draftRouteIdentity(props.route.params.draft)}
+            route={{ ...props.route, params: props.route.params.draft }}
+          />
+        )
       ) : (
         <LiveThreadRouteController {...props} />
       )}

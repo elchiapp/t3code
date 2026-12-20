@@ -167,6 +167,8 @@ export function NewTaskDraftScreen(props: {
   };
   readonly draftId?: string;
   readonly incomingShareId?: string;
+  readonly requestId?: string;
+  readonly autoDictate?: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -1090,6 +1092,9 @@ export function NewTaskDraftScreen(props: {
           editorRef: promptInputRef,
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,
+          autoDictateKey: props.autoDictate
+            ? (props.requestId ?? flow.draftKey ?? "scratch-dictate")
+            : undefined,
         }}
         canOperateThread={canOperate}
         selectedThread={thread}

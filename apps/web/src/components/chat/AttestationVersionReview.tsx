@@ -1,27 +1,23 @@
-import { T } from "gt-react";
-import { useGT as useAttestationCopy } from "gt-react";
-import { msg } from "gt-react";
-import { m as resolveAttestationCopy } from "../../i18n/messages";
-import { useEffect, useRef, useState } from "react";
-import type {
-  AttestationVersionReview as Review,
-  DeviceSharingRequest,
-  DeviceSharingStatus,
-} from "@t3tools/contracts";
+import { msg, T, useGT as useAttestationCopy } from "gt-react";
+import { ChevronRightIcon } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { AttestationVersionReview as Review, DeviceSharingStatus } from "@t3tools/contracts";
 import {
-  deviceSharing,
-  shareVersion,
   canReviewAttestationVersions,
-  canConfigureAttestationAuthentication,
-  configureAttestationAuthentication,
   decideAttestationVersion,
+  deviceSharing,
   reviewAttestationVersions,
   sameReviewedVersion,
+  shareVersion,
+  subscribeDeviceVersionOperations,
 } from "@t3tools/client-runtime/attestation";
+import { m as resolveAttestationCopy } from "../../i18n/messages";
 import { Button } from "../ui/button";
+
 function reviewNeedsRefresh(expiresAt: number): boolean {
   return expiresAt <= Date.now() + 5_000;
 }
+
 function safeLink(value: string): boolean {
   try {
     const url = new URL(value);
@@ -30,23 +26,28 @@ function safeLink(value: string): boolean {
     return false;
   }
 }
+
 /** Releases reviews nobody is deciding; a running decision keeps its review. */
 function cancelIdleReviews(reviews: ReadonlyArray<Review>, deciding: ReadonlySet<string>) {
   for (const review of reviews)
     if (!deciding.has(review.id))
       void decideAttestationVersion({ reviewId: review.id, action: "cancel" }).catch(() => {});
 }
+
 const allComponents: ReadonlyArray<Review["component"]> = ["vm-firmware", "inference-release"];
+
 function reviewName(review: Review) {
   return review.component === "vm-firmware"
     ? resolveAttestationCopy(msg("Private server"))
     : review.vendor;
 }
+
 function versionChange(review: Review) {
   return review.previousVersion && review.previousVersion !== review.version
     ? `${review.previousVersion} → ${review.version}`
     : resolveAttestationCopy(msg`Version ${review.version}`);
 }
+
 export function AttestationVersionReview({
   origin,
   onChanged,
@@ -71,29 +72,36 @@ export function AttestationVersionReview({
   const inspected = useRef(false);
   const previousApproval = useRef(false);
   // Reviews whose decision is already running. The system password prompt takes focus,
-  // which can close this popover; cancelling then would drop an approval the user just
+  // which can close the review; cancelling then would drop an approval the user just
   // authenticated for, and the next review would ask again forever.
   const deciding = useRef(new Set<string>());
-  const sharing = deviceSharing();
+  const sharing = useSyncExternalStore(
+    subscribeDeviceVersionOperations,
+    deviceSharing,
+    () => undefined,
+  );
+  const available = useSyncExternalStore(
+    subscribeDeviceVersionOperations,
+    canReviewAttestationVersions,
+    () => false,
+  );
   const [linked, setLinked] = useState<DeviceSharingStatus | null>(null);
-  const [sharingError, setSharingError] = useState(false);
-  const [removing, setRemoving] = useState<string | null>(null);
-  const activeTargets = linked?.peers.filter((d) => d.ready) ?? [];
+  const activeTargets = linked?.peers.filter((peer) => peer.ready) ?? [];
   const sharedRequest = useRef(0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- While the shield is visible, reflect discoveries and expiring peer requests from the device verifier.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reflects whether paired devices are online so multi-device approval can be offered.
   useEffect(() => {
-    if (!sharing || busy || sharingError) return;
-    const generation = ++sharedRequest.current;
+    if (!sharing || busy) return;
+    const request = ++sharedRequest.current;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const check = async () => {
       try {
         const value = await sharing({ action: "status" });
-        if (generation !== sharedRequest.current) return;
+        if (!mounted.current || request !== sharedRequest.current) return;
         setLinked(value);
-        if (value.pairing || value.peers.length) timer = setTimeout(() => void check(), 2500);
+        if (value.peers.length > 0) timer = setTimeout(() => void check(), 2500);
       } catch {
-        if (generation === sharedRequest.current) setSharingError(true);
+        if (mounted.current && request === sharedRequest.current) setLinked(null);
       }
     };
     void check();
@@ -101,25 +109,8 @@ export function AttestationVersionReview({
       sharedRequest.current++;
       clearTimeout(timer);
     };
-  }, [sharing, busy, sharingError]);
+  }, [sharing, busy]);
 
-  const manage = async (command: DeviceSharingRequest) => {
-    if (!sharing || busy) return;
-    sharedRequest.current++;
-    setBusy(true);
-    setSharingError(false);
-    setRemoving(null);
-    setMessage(null);
-    try {
-      const state = await sharing(command);
-      if (mounted.current) setLinked(state);
-    } catch {
-      if (mounted.current) setSharingError(true);
-    } finally {
-      if (mounted.current) setBusy(false);
-    }
-  };
-  const available = canReviewAttestationVersions();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Closing the review cancels native authentication and invalidates any in-flight proof lookup.
   useEffect(() => {
     mounted.current = true;
@@ -130,6 +121,7 @@ export function AttestationVersionReview({
       cancelIdleReviews(current.current, deciding.current);
     };
   }, []);
+
   const load = async () => {
     const request = ++generation.current;
     cancelIdleReviews(current.current, deciding.current);
@@ -144,6 +136,7 @@ export function AttestationVersionReview({
     setReviews(next);
     return next;
   };
+
   const inspect = async () => {
     setBusy(true);
     setMessage(null);
@@ -158,6 +151,7 @@ export function AttestationVersionReview({
     }
     if (mounted.current) setBusy(false);
   };
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Opening this panel or discovering a new pending update loads fresh native review metadata without another user click.
   useEffect(() => {
     if (!available) return;
@@ -166,6 +160,7 @@ export function AttestationVersionReview({
     previousApproval.current = needsApproval;
     if (shouldInspect) void inspect();
   }, [available, inspect, needsApproval]);
+
   const decide = async (review: Review, action: "approve" | "revoke" | "share") => {
     setBusy(true);
     setMessage(null);
@@ -175,14 +170,9 @@ export function AttestationVersionReview({
         let selected = review;
         if (reviewNeedsRefresh(review.expiresAt)) {
           const fresh = await load();
-          if (!mounted.current) return;
-          if (!fresh) return;
+          if (!mounted.current || !fresh) return;
           const next = fresh.find((item) => item.component === review.component);
-          if (!next) {
-            setMessage(attestationCopy`This update changed. Review the new version below.`);
-            return;
-          }
-          if (!sameReviewedVersion(review, next)) {
+          if (!next || !sameReviewedVersion(review, next)) {
             setMessage(attestationCopy`This update changed. Review the new version below.`);
             return;
           }
@@ -193,11 +183,11 @@ export function AttestationVersionReview({
           try {
             await shareVersion(
               selected.id,
-              activeTargets.map((d) => d.id),
+              activeTargets.map((peer) => peer.id),
             );
             if (mounted.current) {
               setMessage(
-                attestationCopy`Approved here. Keep T3 open on both devices and check the receiving shield.`,
+                attestationCopy`Approved here and sent to your paired devices. Keep T3 open on both devices to finish syncing.`,
               );
               onChanged();
               await load();
@@ -227,6 +217,7 @@ export function AttestationVersionReview({
       if (mounted.current) setBusy(false);
     });
   };
+
   const visible = reviews.filter((review) => components.includes(review.component));
   const pending = visible.filter(
     (review) => review.approvalState !== "approved" || !review.eligible,
@@ -236,129 +227,175 @@ export function AttestationVersionReview({
   );
 
   if (!available) return null;
-  const share = (review: Review) =>
-    !sharingError &&
-    activeTargets.length > 0 &&
-    review.eligible &&
-    (review.approvalState === "required" || review.approvalState === "approved") ? (
-      <div className="space-y-1">
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy}
-          onClick={() => void decide(review, "share")}
-        >
-          <T>Approve on paired devices</T>
-        </Button>
-        <p className="text-muted-foreground">
-          {activeTargets.map((d) => d.label + " · " + d.id.slice(0, 6)).join(", ")}
-        </p>
-      </div>
-    ) : null;
+
   const details = (review: Review) => (
-    <div className="mt-2 space-y-2 text-muted-foreground">
+    <div className="mt-2.5 space-y-2 border-t border-border/60 pt-2.5 text-xs text-muted-foreground">
       <p>{review.explanation}</p>
-      <ul className="list-disc space-y-1 pl-4">
-        {review.changes.map((change) => (
-          <li key={change}>{change}</li>
-        ))}
-      </ul>
+      {review.changes.length > 0 && (
+        <ul className="list-disc space-y-1 pl-4">
+          {review.changes.map((change) => (
+            <li key={change}>{change}</li>
+          ))}
+        </ul>
+      )}
       {review.links
         .filter((link) => safeLink(link.url))
         .map((link) => (
           <p key={link.url}>
-            <a href={link.url} target="_blank" rel="noopener noreferrer" className="underline">
+            <a
+              href={link.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-foreground underline underline-offset-2"
+            >
               {link.label}
             </a>
           </p>
         ))}
       <p>{review.sourceAvailability}</p>
-      <p className="break-all">
-        <T>Target:</T> {review.targetOrigin}
-      </p>
-      <p className="break-all">
-        <T>Previous fingerprint:</T> {review.previousFingerprint ?? attestationCopy`None`}
-      </p>
-      <p className="break-all">
-        <T>This fingerprint:</T> {review.fingerprint}
-      </p>
-      <p className="break-all">
-        <T>Connection or source identity:</T> {review.binding}
-      </p>
+      <div className="space-y-1 break-all font-mono text-2xs">
+        <p>
+          <span className="font-sans text-muted-foreground">
+            <T>Target:</T>{" "}
+          </span>
+          {review.targetOrigin}
+        </p>
+        <p>
+          <span className="font-sans text-muted-foreground">
+            <T>Previous fingerprint:</T>{" "}
+          </span>
+          {review.previousFingerprint ?? attestationCopy`None`}
+        </p>
+        <p>
+          <span className="font-sans text-muted-foreground">
+            <T>This fingerprint:</T>{" "}
+          </span>
+          {review.fingerprint}
+        </p>
+        <p>
+          <span className="font-sans text-muted-foreground">
+            <T>Connection or source identity:</T>{" "}
+          </span>
+          {review.binding}
+        </p>
+      </div>
       <p>
         <T>
           Publisher signatures identify the release. They do not guarantee that its changes are
           safe.
         </T>
       </p>
-      {review.approvalState === "approved" && share(review)}
       {review.approvalState === "approved" && (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy}
-          onClick={() => void decide(review, "revoke")}
-        >
-          <T>Revoke approval</T>
-        </Button>
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          {activeTargets.length > 0 && review.eligible && (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void decide(review, "share")}
+            >
+              <T>Approve on paired devices</T>
+            </Button>
+          )}
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={busy}
+            onClick={() => void decide(review, "revoke")}
+          >
+            <T>Revoke approval</T>
+          </Button>
+        </div>
       )}
     </div>
   );
+
   return (
-    <section className="space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="font-semibold">
-          {management ? attestationCopy`Saved approvals` : attestationCopy`Updates`}
-        </h3>
-        {(errorDetails || pending.some((review) => !review.eligible)) && (
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void inspect()}>
+    <section className="space-y-3 text-xs">
+      {(errorDetails || pending.some((review) => !review.eligible)) && (
+        <div className="flex items-center justify-end">
+          <Button size="xs" variant="ghost" disabled={busy} onClick={() => void inspect()}>
             {busy ? attestationCopy`Checking…` : attestationCopy`Try again`}
           </Button>
-        )}
-      </div>
+        </div>
+      )}
       {message && (
         <p role="status" className="text-muted-foreground">
           {message}
         </p>
       )}
       {busy && reviews.length === 0 && (
-        <p role="status">
+        <p role="status" className="text-muted-foreground">
           <T>Checking update information…</T>
         </p>
       )}
       {!management && !busy && !message && reviews.length > 0 && pending.length === 0 && (
-        <p>
+        <p className="text-muted-foreground">
           <T>No updates need approval.</T>
         </p>
       )}
       {pending.map((review) => (
-        <section key={review.id} className="space-y-2 rounded border p-3">
-          <h4 className="font-semibold">
-            {reviewName(review)} {review.eligible ? "update" : attestationCopy`needs attention`}
-          </h4>
-          <p className="font-medium">{versionChange(review)}</p>
-          <p>
-            {review.eligible
-              ? attestationCopy`The identity checks passed. Approve this version to continue.`
-              : attestationCopy`We couldn't verify this version. Check again or open details.`}
-          </p>
-          {review.approvalState !== "approved" && (
-            <Button
-              size="sm"
-              disabled={busy || !review.eligible}
-              onClick={() => void decide(review, "approve")}
-            >
-              {activeTargets.length ? <T>Approve here</T> : <T>Approve update</T>}
-            </Button>
-          )}
-          {share(review)}
-          {review.eligible && (
+        <section
+          key={review.id}
+          className="space-y-3 rounded-lg border border-border/80 bg-card p-3.5"
+        >
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h4 className="text-sm font-semibold text-foreground">{reviewName(review)}</h4>
+              <span className="font-mono text-xs text-muted-foreground">
+                {versionChange(review)}
+              </span>
+            </div>
             <p className="text-muted-foreground">
-              <T>Your device will ask you to confirm your identity.</T>
+              {review.eligible
+                ? attestationCopy`Identity checks passed. Confirm on your device to continue.`
+                : attestationCopy`We couldn't verify this version. Check again or open details.`}
             </p>
+          </div>
+          {review.approvalState !== "approved" && (
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                {activeTargets.length > 0 && review.eligible ? (
+                  <>
+                    <Button
+                      size="sm"
+                      disabled={busy || !review.eligible}
+                      onClick={() => void decide(review, "share")}
+                    >
+                      <T>Approve on paired devices</T>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy || !review.eligible}
+                      onClick={() => void decide(review, "approve")}
+                    >
+                      <T>Approve here</T>
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    size="sm"
+                    disabled={busy || !review.eligible}
+                    onClick={() => void decide(review, "approve")}
+                  >
+                    <T>Approve update</T>
+                  </Button>
+                )}
+              </div>
+              {activeTargets.length > 0 && review.eligible && (
+                <p className="text-2xs text-muted-foreground">
+                  {activeTargets.map((peer) => `${peer.label} · ${peer.id.slice(0, 6)}`).join(", ")}
+                </p>
+              )}
+            </div>
           )}
-          <details>
-            <summary className="cursor-pointer">
+          <details className="group">
+            <summary className="flex cursor-pointer list-none items-center gap-1 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+              <ChevronRightIcon
+                aria-hidden="true"
+                className="size-3 transition-transform group-open:rotate-90"
+              />
               <T>Update details</T>
             </summary>
             {details(review)}
@@ -366,164 +403,39 @@ export function AttestationVersionReview({
         </section>
       ))}
       {approved.length > 0 && (
-        <div className="space-y-2">
+        <div className="divide-y divide-border/70 rounded-lg border border-border/70">
           {approved.map((review) => (
-            <details key={review.id} className="rounded border p-3">
-              <summary className="cursor-pointer font-medium">
-                {reviewName(review)} · {review.version} <T>· Approved</T>
+            <details key={review.id} className="group px-3 py-2.5">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-medium text-foreground [&::-webkit-details-marker]:hidden">
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <ChevronRightIcon
+                    aria-hidden="true"
+                    className="size-3 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
+                  />
+                  <span className="truncate">{reviewName(review)}</span>
+                  <span className="font-mono font-normal text-muted-foreground">
+                    {review.version}
+                  </span>
+                </span>
+                <span className="shrink-0 font-normal text-muted-foreground">
+                  <T>Approved</T>
+                </span>
               </summary>
               {details(review)}
             </details>
           ))}
         </div>
       )}
-      {sharing && (linked || sharingError) && (
-        <div className="space-y-2 border-t border-border pt-3">
-          <h4 className="font-semibold">
-            <T>Paired devices</T>
-          </h4>
-          {sharingError ? (
-            <>
-              <p role="alert">
-                <T>Check your device lock and connection. Local approval is still available.</T>
-              </p>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy}
-                onClick={() => void manage({ action: "status" })}
-              >
-                <T>Try again</T>
-              </Button>
-            </>
-          ) : (
-            linked && (
-              <>
-                {linked.peers.map((peer) => (
-                  <div key={peer.id} className="flex flex-wrap items-center justify-between gap-1">
-                    <div>
-                      <p>
-                        {peer.label} · {peer.id.slice(0, 6)}
-                      </p>
-                      <p className="text-muted-foreground">
-                        {peer.ready ? <T>Ready</T> : <T>Waiting for device</T>}
-                      </p>
-                    </div>
-                    {removing === peer.id ? (
-                      <div className="flex gap-1">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() => void manage({ action: "unpair", id: peer.id })}
-                        >
-                          <T>Unpair here</T>
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => setRemoving(null)}>
-                          <T>Cancel</T>
-                        </Button>
-                      </div>
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() => setRemoving(peer.id)}
-                      >
-                        <T>Unpair…</T>
-                      </Button>
-                    )}
-                  </div>
-                ))}
-                {linked.pairing ? (
-                  <>
-                    <p>
-                      <T>Open Pair devices on both devices. Only trust matching codes.</T>
-                    </p>
-                    {linked.offers.map((peer) => (
-                      <div key={peer.id} className="space-y-2 rounded border p-2">
-                        <p>
-                          {peer.label} · {peer.id.slice(0, 6)}
-                        </p>
-                        <p className="whitespace-pre-line rounded bg-muted py-2 text-center font-mono text-sm select-text">
-                          {peer.code.replace(/^(.{19}) /, "$1\n")}
-                        </p>
-                        <Button
-                          size="sm"
-                          disabled={busy}
-                          onClick={() =>
-                            void manage({ action: "trust", id: peer.id, code: peer.code })
-                          }
-                        >
-                          <T>Codes match · Trust device</T>
-                        </Button>
-                      </div>
-                    ))}
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => void manage({ action: "stop" })}
-                    >
-                      <T>Stop pairing</T>
-                    </Button>
-                  </>
-                ) : (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy || linked.peers.length >= 6}
-                    onClick={() => void manage({ action: "start" })}
-                  >
-                    <T>Pair devices</T>
-                  </Button>
-                )}
-              </>
-            )
-          )}
-        </div>
-      )}
       {errorDetails && (
-        <details>
-          <summary className="cursor-pointer">
+        <details className="group">
+          <summary className="flex cursor-pointer list-none items-center gap-1 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+            <ChevronRightIcon
+              aria-hidden="true"
+              className="size-3 transition-transform group-open:rotate-90"
+            />
             <T>Error details</T>
           </summary>
-          <p className="mt-2 break-words">{errorDetails}</p>
-        </details>
-      )}
-      {canConfigureAttestationAuthentication() && (
-        <details>
-          <summary className="cursor-pointer">
-            <T>Device approval setup</T>
-          </summary>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              setBusy(true);
-              void configureAttestationAuthentication()
-                .then(
-                  (ready) => {
-                    if (mounted.current)
-                      setMessage(
-                        ready
-                          ? attestationCopy`Device approval is ready.`
-                          : attestationCopy`Setup cancelled.`,
-                      );
-                  },
-                  () => {
-                    if (mounted.current)
-                      setMessage(attestationCopy`Couldn't set up device approval.`);
-                  },
-                )
-                .finally(() => {
-                  if (mounted.current) setBusy(false);
-                });
-            }}
-          >
-            <T>Enable approval on this device</T>
-          </Button>
+          <p className="mt-2 break-words text-muted-foreground">{errorDetails}</p>
         </details>
       )}
     </section>

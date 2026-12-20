@@ -9,6 +9,7 @@ const SECTIONS = [
     rows: [
       { id: "account", label: "T3 Account" },
       { id: "SettingsEnvironments", label: "Environments" },
+      { id: "SettingsAttestation", label: "Attestation" },
     ],
   },
   {
@@ -51,6 +52,8 @@ describe("filterSettingsSections", () => {
     { query: "vibration", expected: [["Interface", ["Chat"]]] },
     { query: "haptics", expected: [["Interface", ["Chat"]]] },
     { query: "read aloud", expected: [["Interface", ["Voice"]]] },
+    { query: "attestation", expected: [["Connections", ["Attestation"]]] },
+    { query: "pair devices", expected: [["Connections", ["Attestation"]]] },
     {
       query: "server settings",
       expected: [["Server settings", ["Provider accounts", "Source control & issues"]]],

@@ -105,10 +105,10 @@ export function createRecentThreadShortcuts(dependencies: RecentThreadShortcutsD
   };
 }
 
-let installedRecents: ReturnType<typeof createRecentThreadShortcuts> | null = null;
+let republishShortcuts: (() => void) | null = null;
 
 export function republishAppShortcuts(): void {
-  installedRecents?.republish();
+  republishShortcuts?.();
 }
 
 const activeThreadRefAtom = Atom.make<ScopedThreadRef | null>(null).pipe(
@@ -177,6 +177,20 @@ export function installAppShortcuts(navigate: (href: string) => void): () => voi
       navigate(href);
     }
   });
+  if (Platform.OS === "ios") {
+    const publishIos = () => {
+      void QuickActions.setItems(buildShortcutActions([], "ios")).catch((error: unknown) => {
+        console.warn("[app-shortcuts] failed to update launcher shortcuts", error);
+      });
+    };
+    publishIos();
+    republishShortcuts = publishIos;
+    return () => {
+      disposed = true;
+      if (republishShortcuts === publishIos) republishShortcuts = null;
+      subscription.remove();
+    };
+  }
   if (Platform.OS !== "android") {
     return () => {
       disposed = true;
@@ -187,9 +201,10 @@ export function installAppShortcuts(navigate: (href: string) => void): () => voi
   const recents = createRecentThreadShortcuts({
     load: loadRecentThreadShortcuts,
     save: saveRecentThreadShortcuts,
-    publish: (list) => QuickActions.setItems(buildShortcutActions(list)),
+    publish: (list) => QuickActions.setItems(buildShortcutActions(list, "android")),
   });
-  installedRecents = recents;
+  const republishAndroid = () => recents.republish();
+  republishShortcuts = republishAndroid;
   const unsubscribe = appAtomRegistry.subscribe(
     activeThreadShortcutAtom,
     (active) => recents.recordActiveThread(active),
@@ -204,7 +219,7 @@ export function installAppShortcuts(navigate: (href: string) => void): () => voi
   );
   return () => {
     disposed = true;
-    if (installedRecents === recents) installedRecents = null;
+    if (republishShortcuts === republishAndroid) republishShortcuts = null;
     subscription.remove();
     unsubscribe();
     unsubscribeCatalog();

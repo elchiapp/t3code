@@ -80,6 +80,7 @@ import {
   useSavedRemoteConnections,
 } from "../../state/use-remote-environment-registry";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -682,16 +683,28 @@ export function NewTaskFlowProvider(
       selectEnvironment(environmentId);
       return true;
     }
-    const request = {};
-    latestSwitchRef.current = request;
-    setSwitchingToEnvironmentId(environmentId);
     // A triage draft takes its session along: the playbook and context files
     // exist only on the machine that prepared them.
     const { draftKey, projectKey } = readFlow();
-    const triage =
-      draftKey !== null && isTriagePrompt(getComposerDraftSnapshot(draftKey).text)
-        ? await prepareTriage(environmentId)
-        : null;
+    const needsTriage =
+      draftKey !== null && isTriagePrompt(getComposerDraftSnapshot(draftKey).text);
+    if (!needsTriage) {
+      const cachedScratch = projects.find(
+        (project) =>
+          project.environmentId === environmentId &&
+          isScratchProject(project, serverConfigs.get(environmentId)?.scratchWorkspaceRoot),
+      );
+      if (cachedScratch) {
+        latestSwitchRef.current = null;
+        setSwitchingToEnvironmentId(null);
+        setProject(cachedScratch);
+        return true;
+      }
+    }
+    const request = {};
+    latestSwitchRef.current = request;
+    setSwitchingToEnvironmentId(environmentId);
+    const triage = needsTriage ? await prepareTriage(environmentId) : null;
     const result =
       triage?._tag === "Failure" ? triage : await openScratch({ environmentId, input: {} });
     if (latestSwitchRef.current !== request) return false;
@@ -906,7 +919,15 @@ export function NewTaskFlowProvider(
       availableScratchWorkspaceRoot(
         environment.connectionState,
         serverConfigs.get(environment.environmentId),
-      ) !== null,
+      ) !== null ||
+      projects.some(
+        (project) =>
+          project.environmentId === environment.environmentId &&
+          isScratchProject(
+            project,
+            serverConfigs.get(environment.environmentId)?.scratchWorkspaceRoot,
+          ),
+      ),
   );
 
   const selectedRepositoryKey = selectedProject?.repositoryIdentity

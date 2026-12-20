@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 type MockQuickAction = { id: string; title: string; params?: { href?: string } };
 
 const quickActionsState = vi.hoisted(() => ({
+  os: "android" as "android" | "ios",
   initial: null as MockQuickAction | null,
   listeners: [] as Array<(action: MockQuickAction) => void>,
+  setItems: vi.fn<(...args: unknown[]) => Promise<void>>(() => Promise.resolve()),
   consumeLaunchIntent: vi.fn<() => Promise<boolean>>(async () => true),
   readyQueue: [] as Array<() => void>,
   navigationReady: false,
@@ -23,9 +25,15 @@ vi.mock("expo-quick-actions", () => ({
       }),
     };
   }),
-  setItems: vi.fn(() => Promise.resolve()),
+  setItems: (...args: unknown[]) => quickActionsState.setItems(...args),
 }));
-vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
+vi.mock("react-native", () => ({
+  Platform: {
+    get OS() {
+      return quickActionsState.os;
+    },
+  },
+}));
 vi.mock("../../lib/rootNavigation", () => ({
   whenRootNavigationReady: (callback: () => void) => {
     if (quickActionsState.navigationReady) {
@@ -59,7 +67,11 @@ vi.mock("./appShortcuts", async () => {
 });
 
 import type { RecentThreadShortcut } from "../../persistence/imperative";
-import { createRecentThreadShortcuts, installAppShortcuts } from "./appShortcutsRuntime";
+import {
+  createRecentThreadShortcuts,
+  installAppShortcuts,
+  republishAppShortcuts,
+} from "./appShortcutsRuntime";
 
 const thread = (threadId: string, title = threadId): RecentThreadShortcut => ({
   environmentId: "env",
@@ -97,8 +109,11 @@ describe("installAppShortcuts", () => {
   };
 
   beforeEach(() => {
+    quickActionsState.os = "android";
     quickActionsState.initial = null;
     quickActionsState.listeners.length = 0;
+    quickActionsState.setItems.mockReset();
+    quickActionsState.setItems.mockResolvedValue(undefined);
     quickActionsState.consumeLaunchIntent.mockReset();
     quickActionsState.consumeLaunchIntent.mockResolvedValue(true);
     quickActionsState.readyQueue.length = 0;
@@ -296,5 +311,38 @@ describe("installAppShortcuts", () => {
     expect(navigate).toHaveBeenCalledTimes(1);
     expect(navigate).toHaveBeenLastCalledWith("/threads/env/stale");
     disposeInvalid();
+  });
+
+  it("publishes iOS quick actions, republishes on locale change, and handles scratch actions", async () => {
+    quickActionsState.os = "ios";
+    quickActionsState.initial = {
+      id: "new-scratch-dictate",
+      title: "Dictate",
+      params: { href: "/new/scratch?dictate=1" },
+    };
+    const navigate = vi.fn();
+    const dispose = installAppShortcuts(navigate);
+
+    expect(quickActionsState.setItems).toHaveBeenCalledTimes(1);
+    expect(quickActionsState.setItems).toHaveBeenLastCalledWith([
+      expect.objectContaining({ id: "new-scratch", params: { href: "/new/scratch" } }),
+      expect.objectContaining({
+        id: "new-scratch-dictate",
+        params: { href: "/new/scratch?dictate=1" },
+      }),
+    ]);
+
+    republishAppShortcuts();
+    expect(quickActionsState.setItems).toHaveBeenCalledTimes(2);
+
+    await flushReady();
+    expect(navigate).toHaveBeenCalledWith("/new/scratch?dictate=1");
+
+    for (const listener of quickActionsState.listeners) {
+      listener({ id: "new-scratch", title: "New thread", params: { href: "/new/scratch" } });
+    }
+    expect(navigate).toHaveBeenLastCalledWith("/new/scratch");
+
+    dispose();
   });
 });

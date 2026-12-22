@@ -14,7 +14,14 @@ export function createInferenceGateway({apiKey,ledger,fetchImpl=fetch,timeLimits
   const fail=(res,status,message)=>{if(!res.headersSent){res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({error:{message}}));}else res.destroy();};
   async function verified(signal){
     const r=await fetchImpl(`${LOCAL_PROXY}/verification-document`,{signal,redirect:'error'});
-    if(!r.ok||(await r.json()).securityVerified!==true)throw new Error('Tinfoil attestation is not verified');
+    if(!r.ok)throw new Error('Tinfoil attestation is not verified');
+    const doc=await r.json();
+    const expires=Date.parse(doc?.expires_at??'');
+    const ok=typeof doc?.enclave==='string'&&doc.enclave.length>0&&
+      typeof doc?.tls_key_fingerprint==='string'&&/^[a-f0-9]{64}$/.test(doc.tls_key_fingerprint)&&
+      typeof doc?.release_digest==='string'&&/^[a-f0-9]{64}$/.test(doc.release_digest)&&
+      Number.isFinite(expires)&&expires>Date.now();
+    if(!ok)throw new Error('Tinfoil attestation is not verified');
   }
   async function models(signal){
     if(catalog&&Date.now()<expires)return catalog;

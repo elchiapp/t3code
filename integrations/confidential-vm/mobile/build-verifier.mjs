@@ -4,7 +4,6 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
-import { fulcioCodeSigningBackport } from "../fulcio-code-signing.mjs";
 
 const root = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "../../..");
 const [configPath, sdkPath] = process.argv.slice(2);
@@ -103,7 +102,6 @@ const build = await rolldown({
   input: NodePath.join(root, "integrations/confidential-vm/mobile/worker.mjs"),
   platform: "browser",
   plugins: [
-    fulcioCodeSigningBackport(sdkRequire),
     {
       name: "owned-mobile-verifier",
       resolveId(id) {
@@ -120,9 +118,14 @@ const build = await rolldown({
   resolve: {
     alias: {
       "@tinfoilsh/verifier": NodePath.join(sdk, "packages/verifier/dist/index.js"),
-      "@t3-pinned-vcek": NodePath.join(sdk, "packages/verifier/dist/sev/cert-chain.js"),
+      "@t3-pinned-vcek": NodePath.join(sdk, "packages/verifier/dist/internal/quote/sev/vcek.js"),
+      "@t3-pinned-cert": NodePath.join(sdk, "packages/verifier/dist/internal/x509/certificate.js"),
+      "@t3-pinned-provenance": NodePath.join(
+        sdk,
+        "packages/verifier/dist/internal/endorsement/provenance.js",
+      ),
+      "@t3-pinned-json": NodePath.join(sdk, "packages/verifier/dist/internal/json/index.js"),
       "@t3-pinned-x509": sdkRequire.resolve("@freedomofpress/sigstore-browser"),
-      "@t3-pinned-sigstore": NodePath.join(sdk, "packages/verifier/dist/sigstore.js"),
       "@t3-mobile-policy": policyFile,
     },
   },
@@ -182,7 +185,7 @@ NodeFS.writeFileSync(
 const code = generated.output
   .find((item) => item.type === "chunk")
   .code.replaceAll("</script", "<\\/script");
-const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-t3-owned-verifier'; connect-src https://inference.tinfoil.sh https://github-proxy.tinfoil.sh https://kds-proxy.tinfoil.sh; frame-src 'none'; object-src 'none'; base-uri 'none'"><script nonce="t3-owned-verifier">${code}</script>`;
+const html = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-t3-owned-verifier'; connect-src https://inference.tinfoil.sh https://github-proxy.tinfoil.sh; frame-src 'none'; object-src 'none'; base-uri 'none'"><script nonce="t3-owned-verifier">${code}</script>`;
 NodeFS.writeFileSync(NodePath.join(output, "verifier.html"), html);
 configuration.verifierSha256 = hash(Buffer.from(html));
 NodeFS.writeFileSync(policyFile, JSON.stringify(configuration));

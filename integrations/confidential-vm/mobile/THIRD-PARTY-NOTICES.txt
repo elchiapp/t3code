@@ -1,4 +1,4 @@
-@freedomofpress/crypto-browser@0.1.7
+@freedomofpress/crypto-browser@0.3.0
 License: Apache-2.0
 
                                  Apache License
@@ -181,7 +181,7 @@ License: Apache-2.0
 
 ========================================
 
-@freedomofpress/sigstore-browser@0.1.14
+@freedomofpress/sigstore-browser@0.3.0
 License: MIT
 
                                  Apache License
@@ -389,7 +389,7 @@ License: MIT
 
 ========================================
 
-@freedomofpress/tuf-browser@0.1.11
+@freedomofpress/tuf-browser@0.3.0
 License: MIT
 
 MIT License
@@ -416,7 +416,7 @@ SOFTWARE.
 
 ========================================
 
-@tinfoilsh/verifier@1.2.1
+@tinfoilsh/verifier@2.1.0
 License: Apache-2.0
 
                                  Apache License

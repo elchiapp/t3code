@@ -1,5 +1,6 @@
 const hex64 = value => /^[a-f0-9]{64}$/.test(value ?? '');
 const tag = value => /^v[0-9]+\.[0-9]+\.[0-9]+$/.test(value ?? '');
+const CODE_COLLATERAL_FORMAT = 'https://tinfoil.sh/collateral/sigstore-code/v1';
 
 function sourceCommit(bundle,repo,X509Certificate) {
   const encoded=bundle?.verificationMaterial?.certificate?.rawBytes;
@@ -11,14 +12,58 @@ function sourceCommit(bundle,repo,X509Certificate) {
   return repository?.toLowerCase()===repo.toLowerCase() && /^[a-f0-9]{40}$/.test(sha ?? '') ? sha : null;
 }
 
-export function createInferenceReviewer({Verifier,assembleAttestationBundle,verifySigstoreBundle,X509Certificate,classifyInferenceRelease,inferenceDecision,loadProvenance}) {
+export function createV3InferenceVerifier({Verifier,randomNonce,toHex,fetchDocument}) {
+  let cached=null;
+  const getVerifier=()=>(cached??=Verifier.create().catch(error=>{cached=null;throw error;}));
+  return async function verifyInferenceV3({endpoint,repo,timeoutMs=35000}) {
+    if(!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo))throw Error('The trusted source repository is invalid.');
+    const base=new URL(endpoint);
+    if(base.protocol!=='https:'||base.origin!==endpoint||base.username||base.password)
+      throw Error('The inference endpoint must be an exact HTTPS origin.');
+    const nonce=randomNonce();
+    const url=`${endpoint}/.well-known/tinfoil-attestation?nonce=${toHex(nonce)}`;
+    const work=(async()=>{
+      const docBytes=await fetchDocument(url);
+      const verifier=await getVerifier();
+      const report=await verifier.verifyV3(docBytes,nonce,{repo});
+      if(!Array.isArray(report.steps)||report.steps.length===0||!report.steps.every(step=>step.status==='passed'))
+        throw Error('Tinfoil V3 attestation steps did not all pass.');
+      const facts=report.verifiedFacts;
+      if(facts.configRepo!==repo)throw Error('Verified inference repository does not match pinned policy.');
+      let sigstoreBundle=null;
+      try {
+        const raw=JSON.parse(new TextDecoder().decode(docBytes));
+        const codeCol=Array.isArray(raw?.collateral)
+          ? raw.collateral.find(item=>item?.id==='code'||item?.format===CODE_COLLATERAL_FORMAT)
+          : null;
+        sigstoreBundle=codeCol?.data?.sigstore_bundle??null;
+      } catch {}
+      const document={
+        securityVerified:true,
+        releaseTag:facts.codeTag,
+        releaseDigest:facts.codeDigest,
+        tlsPublicKey:facts.tlsPublicKeyFP,
+        hpkePublicKey:facts.hpkePQPublicKey||facts.hpkePublicKey,
+      };
+      return {document,report,sigstoreBundle};
+    })();
+    let timer;
+    try {
+      return await Promise.race([
+        work,
+        new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Independent Tinfoil verification timed out')),timeoutMs);}),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+export function createInferenceReviewer({verifyInferenceV3,verifySigstoreBundle,X509Certificate,classifyInferenceRelease,inferenceDecision,loadProvenance}) {
   return async function reviewInference({policy,origin,decisions=[],legacyApprovals=[],now}) {
     const endpoint=policy.tinfoil.enclaveOrigin,repo=policy.tinfoil.configRepo;
     if(!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo))throw Error('The trusted source repository is invalid.');
-    const bundle=await assembleAttestationBundle(new URL(endpoint).hostname,repo);
-    const verifier=new Verifier({serverURL:endpoint,configRepo:repo});
-    await verifier.verifyBundle(bundle);
-    const document=verifier.getVerificationDocument();
+    const {document,sigstoreBundle}=await verifyInferenceV3({endpoint,repo});
     const decision=inferenceDecision(decisions,{endpoint,repo,tag:document?.releaseTag,digest:document?.releaseDigest});
     const selected=decisions.find(value=>value.component==='inference-release'&&value.targetOrigin===endpoint&&value.binding===repo);
     const owner=decision==='approve'?[{endpoint,tag:document.releaseTag,digest:document.releaseDigest}]:legacyApprovals;
@@ -26,7 +71,7 @@ export function createInferenceReviewer({Verifier,assembleAttestationBundle,veri
     const approved=!['revoke','unapproved'].includes(decision)&&classification.status==='verified';
     const baseline=selected?.action==='approve'?{tag:selected.version,digest:selected.fingerprint}:
       legacyApprovals[legacyApprovals.length-1] ?? policy.tinfoil.approvedReleases[policy.tinfoil.approvedReleases.length-1];
-    const currentSha=sourceCommit(bundle.sigstoreBundle,repo,X509Certificate);
+    const currentSha=sourceCommit(sigstoreBundle,repo,X509Certificate);
     let previousSha=null;
     if(baseline&&tag(baseline.tag)&&hex64(baseline.digest)) {
       if(baseline.digest===document.releaseDigest)previousSha=currentSha;

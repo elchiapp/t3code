@@ -12,7 +12,7 @@ import {readDeviceDecisions} from './device-approval-store.mjs';
 import {inferenceDecision,versionReceiptAllowed} from './verifier/version-decisions.mjs';
 import {createGoogleFirmwareVerifier,googleFirmwareCpuHint} from './verifier/google-firmware.mjs';
 import {createFirmwareReviewer} from './verifier/firmware-review.mjs';
-import {createInferenceReviewer} from './verifier/inference-review.mjs';
+import {createInferenceReviewer,createV3InferenceVerifier} from './verifier/inference-review.mjs';
 
 const root=new URL('.',import.meta.url);
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -29,14 +29,16 @@ export const proxyOrigin='{{MODEL_ORIGIN}}';
 const sdk='{{TINFOIL_SDK_ROOT}}';
 if(execFileSync('git',['-C',sdk,'rev-parse','HEAD'],{encoding:'utf8'}).trim()!==inputs.sdkRevision)throw Error('Pinned Tinfoil SDK revision mismatch');
 const sdkRequire=createRequire(join(sdk,'package.json'));
-const {Verifier,assembleAttestationBundle}=await import(pathToFileURL(join(sdk,'packages/verifier/dist/index.js')));
-const {verifySigstoreBundle}=await import(pathToFileURL(join(sdk,'packages/verifier/dist/sigstore.js')));
-const {CertificateChain}=await import(pathToFileURL(join(sdk,'packages/verifier/dist/sev/cert-chain.js')));
+const {Verifier,randomNonce,toHex}=await import(pathToFileURL(join(sdk,'packages/verifier/dist/index.js')));
+const {ProvenanceClient,signingIdentity}=await import(pathToFileURL(join(sdk,'packages/verifier/dist/internal/endorsement/provenance.js')));
+const {strictParse}=await import(pathToFileURL(join(sdk,'packages/verifier/dist/internal/json/index.js')));
+const {parseVcekExtensions}=await import(pathToFileURL(join(sdk,'packages/verifier/dist/internal/quote/sev/vcek.js')));
+const {parseCertificate}=await import(pathToFileURL(join(sdk,'packages/verifier/dist/internal/x509/certificate.js')));
 const {X509Certificate}=await import(pathToFileURL(sdkRequire.resolve('@freedomofpress/sigstore-browser')));
-const verifyVcekBindings=createVcekBindingVerifier({CertificateChain,X509Certificate});
+const verifyVcekBindings=createVcekBindingVerifier({parseCertificate,parseVcekExtensions});
 const metadataCache=new Map();
-async function publicBytes(url,limit){
-  const response=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(10000)});
+async function publicBytes(url,limit,timeoutMs=10000){
+  const response=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(timeoutMs)});
   if(!response.ok||!response.body)throw Error('Public firmware evidence is unavailable');
   const reader=response.body.getReader();let size=0;const chunks=[];
   try{for(;;){const{done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>limit)throw Error('Public firmware evidence exceeds the size limit');chunks.push(value);}}
@@ -61,9 +63,22 @@ export function currentVersionDecisions(){
   return latest?[{component:'inference-release',targetOrigin:latest.endpoint,binding:policy.tinfoil.configRepo,
     version:latest.tag,fingerprint:latest.digest,action:'approve',decidedAt:Date.parse(latest.approvedAt)}]:[];
 }
+let provenanceClient=null;
+const getProvenanceClient=()=>(provenanceClient??=ProvenanceClient.default().catch(error=>{provenanceClient=null;throw error;}));
+async function verifySigstoreBundle(bundle,digest,repo,expectedTag){
+  const client=await getProvenanceClient();
+  const verified=await client.verifyBundle(strictParse(new TextEncoder().encode(JSON.stringify(bundle))),signingIdentity(repo),digest);
+  const san=verified?.identity?.subjectAlternativeName??'';
+  if(expectedTag&&!san.endsWith('@refs/tags/'+expectedTag))throw Error('Release provenance tag mismatch');
+  return verified;
+}
+const verifyInferenceV3=createV3InferenceVerifier({
+  Verifier,randomNonce,toHex,
+  fetchDocument:url=>publicBytes(url,4*1024*1024,20000),
+});
 const reviewFirmware=createFirmwareReviewer({verifySnpEvidence,expectedReportData,checkChallengeShape,verifyVcekBindings,
   verifyGoogleFirmware:createGoogleFirmwareVerifier({X509Certificate}),googleFirmwareCpuHint,loadGoogleEvidence});
-const reviewInference=createInferenceReviewer({Verifier,assembleAttestationBundle,verifySigstoreBundle,X509Certificate,
+const reviewInference=createInferenceReviewer({verifyInferenceV3,verifySigstoreBundle,X509Certificate,
   classifyInferenceRelease,inferenceDecision,loadProvenance:async(repo,digest)=>{
     if(repo!==policy.tinfoil.configRepo||!/^[a-f0-9]{64}$/.test(digest))throw Error('Invalid release provenance target');
     const value=await boundedJson(await fetch(`https://github-proxy.tinfoil.sh/repos/${repo}/attestations/sha256:${digest}`,
@@ -115,11 +130,7 @@ export async function collectHardware(challenge){
   }));
 }
 export async function inferenceProof({ownerApprovals=readApprovals()}={}){
-  const verifier=new Verifier({serverURL:policy.tinfoil.enclaveOrigin,configRepo:policy.tinfoil.configRepo});
-  let timer;
-  try{await Promise.race([verifier.verify(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Independent Tinfoil verification timed out')),35000);})]);}
-  finally{clearTimeout(timer);}
-  const document=verifier.getVerificationDocument();
+  const {document}=await verifyInferenceV3({endpoint:policy.tinfoil.enclaveOrigin,repo:policy.tinfoil.configRepo});
   const decision=inferenceDecision(currentVersionDecisions(),{endpoint:policy.tinfoil.enclaveOrigin,
     repo:policy.tinfoil.configRepo,tag:document?.releaseTag,digest:document?.releaseDigest});
   const selected=decision==='approve'?[{endpoint:policy.tinfoil.enclaveOrigin,tag:document.releaseTag,digest:document.releaseDigest}]:

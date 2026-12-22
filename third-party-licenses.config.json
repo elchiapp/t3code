@@ -243,7 +243,7 @@
       "name": "T3 mobile attestation verifier",
       "bundles": ["mobile"],
       "license": "Apache-2.0 AND MIT",
-      "sourceUrl": "https://github.com/tinfoilsh/tinfoil-js/tree/35ef04e9a74f1c35b13d09d844cbbd70329e449c",
+      "sourceUrl": "https://github.com/tinfoilsh/tinfoil-js/tree/78812fe07ca3d491c7354cc92c5c49b3a54e3726",
       "noticeFile": "integrations/confidential-vm/mobile/THIRD-PARTY-NOTICES.txt"
     }
   ],

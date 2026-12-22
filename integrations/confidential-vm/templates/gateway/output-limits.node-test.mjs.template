@@ -7,10 +7,21 @@ const pricing={inputTokenPricePer1M:1,outputTokenPricePer1M:1,requestPrice:0};
 const model=(id,endpoints)=>({id,name:id,type:'chat',tool_calling:true,multimodal:false,reasoning:false,context_window:131072,pricing,endpoints});
 const catalog={data:[model('native',['/v1/responses']),model('chat',['/v1/chat/completions'])]};
 
-async function gateway({guarded=false,verified=true}={},run){
+const validVerification=()=>({
+  enclave:'router-0.tinfoil.sh',
+  repo:'tinfoilsh/confidential-model-router',
+  release_tag:'v0.0.193',
+  release_digest:'a'.repeat(64),
+  platform:'sev-snp',
+  tls_key_fingerprint:'b'.repeat(64),
+  verified_at:new Date(Date.now()-1000).toISOString(),
+  expires_at:new Date(Date.now()+3600_000).toISOString(),
+});
+
+async function gateway({guarded=false,verified=true,verificationBody}={},run){
   const calls=[],reservations=[];
   const server=createInferenceGateway({apiKey:'synthetic',ledger:guarded?{reserve:(...args)=>reservations.push(args),status:()=>({})}:null,fetchImpl:async(url,init)=>{
-    if(url.endsWith('/verification-document'))return Response.json({securityVerified:verified});
+    if(url.endsWith('/verification-document'))return verified?Response.json(verificationBody??validVerification()):new Response('verification unavailable',{status:503});
     if(url.endsWith('/v1/models'))return Response.json(catalog);
     const request=JSON.parse(init.body);calls.push({url,request,redirect:init.redirect,authorization:init.headers.Authorization});
     const allowance=request.max_output_tokens??request.max_tokens??65536;
@@ -57,6 +68,16 @@ test('lifting the interactive cap never bypasses failed attestation',async()=>ga
   assert.equal((await send({model:'native',input:'synthetic',max_output_tokens:65536})).status,503);
   assert.equal(calls.length,0);
 }));
+test('expired or legacy verification documents are refused',async()=>{
+  await gateway({verificationBody:{...validVerification(),expires_at:new Date(Date.now()-1000).toISOString()}},async(send,calls)=>{
+    assert.equal((await send({model:'native',input:'synthetic'})).status,503);
+    assert.equal(calls.length,0);
+  });
+  await gateway({verificationBody:{securityVerified:true}},async(send,calls)=>{
+    assert.equal((await send({model:'native',input:'synthetic'})).status,503);
+    assert.equal(calls.length,0);
+  });
+});
 test('Chat adapter leaves an omitted output bound to the provider',()=>{
   assert.ok(!Object.hasOwn(toChatRequest({model:'chat',input:'synthetic'}).request,'max_tokens'));
   assert.equal(toChatRequest({model:'chat',input:'synthetic',max_output_tokens:65536}).request.max_tokens,65536);

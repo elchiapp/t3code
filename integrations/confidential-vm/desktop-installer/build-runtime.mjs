@@ -5,7 +5,6 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import * as NodeURL from "node:url";
 import * as NodeModule from "node:module";
-import { fulcioCodeSigningBackport } from "../fulcio-code-signing.mjs";
 const run = NodeUtil.promisify(NodeChildProcess.execFile);
 const own = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const repo = NodePath.resolve(own, "../../..");
@@ -50,12 +49,11 @@ export async function buildVerificationRuntime({
   const entry = NodePath.join(output, "sdk-entry.mjs");
   await NodeFSP.writeFile(
     entry,
-    `export {Verifier,assembleAttestationBundle} from ${JSON.stringify(NodePath.join(sdk, "packages/verifier/dist/index.js"))};\nexport {verifySigstoreBundle} from ${JSON.stringify(NodePath.join(sdk, "packages/verifier/dist/sigstore.js"))};\nexport {CertificateChain} from ${JSON.stringify(NodePath.join(sdk, "packages/verifier/dist/sev/cert-chain.js"))};\nexport {X509Certificate} from ${JSON.stringify(sdkRequire.resolve("@freedomofpress/sigstore-browser"))};\n`,
+    `export {Verifier,randomNonce,toHex} from ${JSON.stringify(NodePath.join(sdk, "packages/verifier/dist/index.js"))};\nexport {ProvenanceClient,signingIdentity} from ${JSON.stringify(NodePath.join(sdk, "packages/verifier/dist/internal/endorsement/provenance.js"))};\nexport {strictParse} from ${JSON.stringify(NodePath.join(sdk, "packages/verifier/dist/internal/json/index.js"))};\nexport {parseVcekExtensions} from ${JSON.stringify(NodePath.join(sdk, "packages/verifier/dist/internal/quote/sev/vcek.js"))};\nexport {parseCertificate} from ${JSON.stringify(NodePath.join(sdk, "packages/verifier/dist/internal/x509/certificate.js"))};\nexport {X509Certificate} from ${JSON.stringify(sdkRequire.resolve("@freedomofpress/sigstore-browser"))};\n`,
   );
   const bundle = await rolldown({
     input: entry,
     platform: "node",
-    plugins: [fulcioCodeSigningBackport(sdkRequire)],
     onwarn(w) {
       if (w.code === "UNRESOLVED_IMPORT") throw Error(w.message);
     },
@@ -73,7 +71,7 @@ export async function buildVerificationRuntime({
   if (start < 0 || end < 0) throw Error("Verifier import boundary changed.");
   verifier =
     verifier.slice(0, start) +
-    `if(hash(readFileSync(new URL('sdk-bundle.mjs',root)))!==inputs.sdkBundleSha256)throw Error('Bundled SDK hash differs');\nconst {Verifier,assembleAttestationBundle,verifySigstoreBundle,CertificateChain,X509Certificate}=await import('./sdk-bundle.mjs');\n` +
+    `if(hash(readFileSync(new URL('sdk-bundle.mjs',root)))!==inputs.sdkBundleSha256)throw Error('Bundled SDK hash differs');\nconst {Verifier,randomNonce,toHex,ProvenanceClient,signingIdentity,strictParse,parseVcekExtensions,parseCertificate,X509Certificate}=await import('./sdk-bundle.mjs');\n` +
     verifier.slice(end);
   await NodeFSP.writeFile(NodePath.join(runtime, "crypto-verifier.mjs"), verifier);
   let main = await NodeFSP.readFile(NodePath.join(runtime, "main.mjs"), "utf8");

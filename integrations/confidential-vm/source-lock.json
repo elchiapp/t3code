@@ -1,7 +1,7 @@
 {
   "base_t3_commit": "d2c440312e5f39d59827ed466838a623516454d6",
   "sdk_repository": "tinfoilsh/tinfoil-js",
-  "sdk_revision": "35ef04e9a74f1c35b13d09d844cbbd70329e449c",
+  "sdk_revision": "78812fe07ca3d491c7354cc92c5c49b3a54e3726",
   "scope": "Source templates only; no credentials, user data or runtime receipts.",
   "files": {
     "templates/vm-t3/codex-tinfoil.toml.template": {
@@ -83,7 +83,7 @@
       "template_sha256": "5e310b35d2b0fba201457c73f7092084cfbbba3704a25e2ec6ee20fa8cc8b62f"
     },
     "templates/attestation/crypto-verifier.mjs.template": {
-      "template_sha256": "ba20bec2c40b2cc797f422c0da495861ed01cbd043c2fdc0c09062b0c0f98511"
+      "template_sha256": "d90a5f67b6cbcf44ac563befe05a3b01ca44343dec68198e5d0ae3201134b3d1"
     },
     "templates/attestation/collect-evidence.mjs.template": {
       "template_sha256": "fbb1278ed31b2f7e656a7c391fdefe764d00b811a74d2859571728e06a274cf7"
@@ -131,7 +131,7 @@
       "template_sha256": "e604f7ad2985993d1c91710844afc7e69618381d57765f2ec19a567d0587f062"
     },
     "templates/gateway/output-limits.node-test.mjs.template": {
-      "template_sha256": "bb63602b7f65d43b72830cca3de6891ba4ede9b355bad3795f285a56c4aac9de"
+      "template_sha256": "871275ad1ef349a3cc5ab9b1a026e8c6da1db26e3fa50d55470a844f0547fee7"
     },
     "templates/gateway/kimi-framing.mjs.template": {
       "template_sha256": "523168d48bb7004a3c92d5d5e0750a5ca323f2e9dae380168af107b04869b7a5"
@@ -146,7 +146,7 @@
       "template_sha256": "c292285e2b915cf9dfcba1ad75e7557a08e94a62343f545df718bad5c9218bf7"
     },
     "templates/gateway/gateway-v2.mjs.template": {
-      "template_sha256": "faad53faefeaf6a124cabbc6a30f95d23bfcd45fc12bf6bf286403ee5bbf0599"
+      "template_sha256": "0ac4bab31b2ac59690a6f357103e33c8739de11dcab813b92823cd0aba3c0562"
     },
     "templates/gateway/install-output-limits.py.template": {
       "template_sha256": "ac8b96e98f0d9b256de26f0199c5500e8e293f23570510e25f6db47dbd511206"
@@ -182,13 +182,13 @@
       "template_sha256": "8d8dc0c00787be98e70d1bed5511c636c87be8d58c8be9a41d16f54c42f0f189"
     },
     "templates/attestation/verifier/inputs.json.template": {
-      "template_sha256": "fbfd0a374d9dc8ba445a1fbb2b9ca3dd6ccec2db6323b87dc98af42addd77838"
+      "template_sha256": "4ea0a3eb6fb0025f840ebccbce9e14722af2fdca6d5d4cbad1223995e6173171"
     },
     "templates/attestation/verifier/inference-release-policy.mjs.template": {
       "template_sha256": "4c41456bd075634d17af042147c45d17062695aca51730a8358ff7bf5b97bdfb"
     },
     "templates/attestation/verifier/vcek-bindings.mjs.template": {
-      "template_sha256": "2f7102f5ff3c107ebbe9668228382a32e018260ca736816d00f238dcf63c5948"
+      "template_sha256": "7d2c2a1be9f661ec8bb498a83c4430eee4f94a4722bef6038ae494e2cf7a3f19"
     },
     "templates/attestation/verifier/google-firmware.mjs.template": {
       "template_sha256": "de495632cf4430ca048b698c3e22f2584582428ccbad5a11c1804398775b2dc5"
@@ -215,7 +215,7 @@
       "template_sha256": "f1fe193fbb6cb646c15886b02a994bc3d88770ecf50bd1637aa10a09141e035a"
     },
     "templates/attestation/verifier/inference-review.mjs.template": {
-      "template_sha256": "37cfc4942b6dc243e232656c782896bb6f1df800a25ab033429900db9ba32513"
+      "template_sha256": "d27ae582e0790192d2698ed215d6c0724536889fa98dd283d1399c6c9a59bfe1"
     }
   },
   "shared_proof_collector_sha256": "3da3d5e7677c36ae65dcec9478ba05ddc8339874ac94198620269d77a92d75f9"

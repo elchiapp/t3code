@@ -9,25 +9,29 @@ import {
 } from "../templates/attestation/verifier/verifier-core.mjs.template";
 import { createVcekBindingVerifier } from "../templates/attestation/verifier/vcek-bindings.mjs.template";
 import { classifyInferenceRelease } from "../templates/attestation/verifier/inference-release-policy.mjs.template";
-import { Verifier } from "@tinfoilsh/verifier";
-import { assembleAttestationBundle } from "@tinfoilsh/verifier";
-import { verifySigstoreBundle } from "@t3-pinned-sigstore";
+import { Verifier, randomNonce, toHex } from "@tinfoilsh/verifier";
+import { ProvenanceClient, signingIdentity } from "@t3-pinned-provenance";
+import { strictParse } from "@t3-pinned-json";
 import {
   createGoogleFirmwareVerifier,
   googleFirmwareCpuHint,
 } from "../templates/attestation/verifier/google-firmware.mjs.template";
 import { createFirmwareReviewer } from "../templates/attestation/verifier/firmware-review.mjs.template";
-import { createInferenceReviewer } from "../templates/attestation/verifier/inference-review.mjs.template";
+import {
+  createInferenceReviewer,
+  createV3InferenceVerifier,
+} from "../templates/attestation/verifier/inference-review.mjs.template";
 import {
   validateVersionDecisions,
   inferenceDecision,
 } from "../templates/attestation/verifier/version-decisions.mjs.template";
-import { CertificateChain } from "@t3-pinned-vcek";
+import { parseVcekExtensions } from "@t3-pinned-vcek";
+import { parseCertificate } from "@t3-pinned-cert";
 import { X509Certificate } from "@t3-pinned-x509";
 import configuration from "@t3-mobile-policy";
 
 const policy = validatePolicy(configuration.proofPolicy);
-const bindings = createVcekBindingVerifier({ CertificateChain, X509Certificate });
+const bindings = createVcekBindingVerifier({ parseCertificate, parseVcekExtensions });
 const encoder = new TextEncoder();
 const originalFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = async (url, options = {}) => {
@@ -35,7 +39,7 @@ globalThis.fetch = async (url, options = {}) => {
   const abort = () => controller.abort();
   if (options.signal?.aborted) abort();
   else options.signal?.addEventListener("abort", abort, { once: true });
-  const timer = setTimeout(abort, 10000);
+  const timer = setTimeout(abort, 20000);
   try {
     const response = await originalFetch(url, { ...options, signal: controller.signal });
     if (!response.body) return response;
@@ -47,7 +51,7 @@ globalThis.fetch = async (url, options = {}) => {
         const { done, value } = await reader.read();
         if (done) break;
         size += value.byteLength;
-        if (size > 2 * 1024 * 1024) throw Error("Public proof exceeds the size limit");
+        if (size > 4 * 1024 * 1024) throw Error("Public proof exceeds the size limit");
         chunks.push(value);
       }
     } finally {
@@ -93,9 +97,36 @@ function firmwareReviewer(metadata) {
     },
   });
 }
-const inferenceReviewer = createInferenceReviewer({
+let provenanceClient = null;
+const getProvenanceClient = () =>
+  (provenanceClient ??= ProvenanceClient.default().catch((error) => {
+    provenanceClient = null;
+    throw error;
+  }));
+async function verifySigstoreBundle(bundle, digest, repo, expectedTag) {
+  const client = await getProvenanceClient();
+  const verified = await client.verifyBundle(
+    strictParse(encoder.encode(JSON.stringify(bundle))),
+    signingIdentity(repo),
+    digest,
+  );
+  const san = verified?.identity?.subjectAlternativeName ?? "";
+  if (expectedTag && !san.endsWith("@refs/tags/" + expectedTag))
+    throw Error("Release provenance tag mismatch.");
+  return verified;
+}
+const verifyInferenceV3 = createV3InferenceVerifier({
   Verifier,
-  assembleAttestationBundle,
+  randomNonce,
+  toHex,
+  fetchDocument: async (url) => {
+    const response = await fetch(url, { redirect: "error" });
+    if (!response.ok) throw Error(`Inference attestation returned HTTP ${response.status}.`);
+    return new Uint8Array(await response.arrayBuffer());
+  },
+});
+const inferenceReviewer = createInferenceReviewer({
+  verifyInferenceV3,
   verifySigstoreBundle,
   X509Certificate,
   classifyInferenceRelease,
@@ -193,28 +224,16 @@ const operations = {
     ).review;
   },
   async inference({ decisions } = {}) {
-    const verifier = new Verifier({
-      serverURL: policy.tinfoil.enclaveOrigin,
-      configRepo: policy.tinfoil.configRepo,
+    const { document } = await verifyInferenceV3({
+      endpoint: policy.tinfoil.enclaveOrigin,
+      repo: policy.tinfoil.configRepo,
     });
-    let deadline;
-    try {
-      await Promise.race([
-        verifier.verify(),
-        new Promise((_, reject) => {
-          deadline = setTimeout(() => reject(Error("Inference verification timed out")), 35000);
-        }),
-      ]);
-    } finally {
-      clearTimeout(deadline);
-    }
     const decision = classifyInferenceRelease(
-      verifier.getVerificationDocument(),
+      document,
       policy,
       policy.tinfoil.enclaveOrigin,
       configuration.ownerApprovals,
     );
-    const document = verifier.getVerificationDocument();
     const local = inferenceDecision(readDecisions(decisions), {
       endpoint: policy.tinfoil.enclaveOrigin,
       repo: policy.tinfoil.configRepo,

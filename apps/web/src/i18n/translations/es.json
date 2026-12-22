@@ -11457,6 +11457,7 @@
   "782df93fc65f936d": "The conversation is not affected. The current title stays until a title is generated or you rename the thread.",
   "42bb4abcf14d12b6": "Review the pending attestation update",
   "8e172965a57a4524": "Retrying succeeds only after the attestation check passes. Review the new version here; approving it needs your system authentication.",
+  "1f1dd01c32669a00": "Volver a intentarlo solo funciona cuando pasa la comprobación de atestación. Aprueba en dispositivos enlazados aquí o revisa la actualización en T3 Attested en",
   "3c5fc7d31968bf44": "Retrying succeeds only after the attestation check passes. Review the pending update in T3 Attested on",
   "a78b9776c0784943": "Agente",
   "4a6f2a7f22f6edd4": "Esfuerzo",

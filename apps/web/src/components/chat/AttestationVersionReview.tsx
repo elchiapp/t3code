@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AttestationVersionReview as Review, DeviceSharingStatus } from "@t3tools/contracts";
 import {
   canReviewAttestationVersions,
+  clientAttestation,
   decideAttestationVersion,
   deviceSharing,
   reviewAttestationVersions,
@@ -71,6 +72,7 @@ export function AttestationVersionReview({
   const generation = useRef(0);
   const inspected = useRef(false);
   const previousApproval = useRef(false);
+  const hasLoadError = useRef(false);
   // Reviews whose decision is already running. The system password prompt takes focus,
   // which can close the review; cancelling then would drop an approval the user just
   // authenticated for, and the next review would ask again forever.
@@ -141,15 +143,43 @@ export function AttestationVersionReview({
     setBusy(true);
     setMessage(null);
     setErrorDetails(null);
+    hasLoadError.current = false;
+    const pendingLoad = load();
+    const request = generation.current;
     try {
-      await load();
+      await pendingLoad;
     } catch (cause) {
-      if (mounted.current) {
+      if (mounted.current && generation.current === request) {
+        hasLoadError.current = true;
         setMessage(attestationCopy`Couldn't check the update. Try again.`);
         setErrorDetails(cause instanceof Error ? cause.message : "Version review is unavailable.");
       }
     }
-    if (mounted.current) setBusy(false);
+    if (mounted.current && generation.current === request) setBusy(false);
+  };
+
+  const refreshFromVersionChange = async () => {
+    if (deciding.current.size > 0) return;
+    const pendingLoad = load();
+    const request = generation.current;
+    try {
+      await pendingLoad;
+      if (mounted.current && generation.current === request) {
+        setErrorDetails(null);
+        if (hasLoadError.current) {
+          hasLoadError.current = false;
+          setMessage(null);
+        }
+        setBusy(false);
+      }
+    } catch (cause) {
+      if (mounted.current && generation.current === request) {
+        hasLoadError.current = true;
+        setMessage(attestationCopy`Couldn't check the update. Try again.`);
+        setErrorDetails(cause instanceof Error ? cause.message : "Version review is unavailable.");
+        setBusy(false);
+      }
+    }
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Opening this panel or discovering a new pending update loads fresh native review metadata without another user click.
@@ -160,6 +190,14 @@ export function AttestationVersionReview({
     previousApproval.current = needsApproval;
     if (shouldInspect) void inspect();
   }, [available, inspect, needsApproval]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reloads an open review when a paired device or another window changes saved version approvals.
+  useEffect(() => {
+    if (!available) return;
+    return clientAttestation.onVersionsChanged(() => {
+      void refreshFromVersionChange();
+    });
+  }, [available, refreshFromVersionChange]);
 
   const decide = async (review: Review, action: "approve" | "revoke" | "share") => {
     setBusy(true);
@@ -230,7 +268,7 @@ export function AttestationVersionReview({
 
   const details = (review: Review) => (
     <div className="mt-2.5 space-y-2 border-t border-border/60 pt-2.5 text-xs text-muted-foreground">
-      <p>{review.explanation}</p>
+      {review.eligible && <p>{review.explanation}</p>}
       {review.changes.length > 0 && (
         <ul className="list-disc space-y-1 pl-4">
           {review.changes.map((change) => (
@@ -312,7 +350,7 @@ export function AttestationVersionReview({
 
   return (
     <section className="space-y-3 text-xs">
-      {(errorDetails || pending.some((review) => !review.eligible)) && (
+      {errorDetails && (
         <div className="flex items-center justify-end">
           <Button size="xs" variant="ghost" disabled={busy} onClick={() => void inspect()}>
             {busy ? attestationCopy`Checking…` : attestationCopy`Try again`}
@@ -351,44 +389,57 @@ export function AttestationVersionReview({
                 ? attestationCopy`Identity checks passed. Confirm on your device to continue.`
                 : attestationCopy`We couldn't verify this version. Check again or open details.`}
             </p>
+            {!review.eligible && review.explanation && (
+              <p className="break-words text-foreground">{review.explanation}</p>
+            )}
           </div>
-          {review.approvalState !== "approved" && (
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                {activeTargets.length > 0 && review.eligible ? (
-                  <>
+          {!review.eligible ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => void inspect()}>
+                {busy ? attestationCopy`Checking…` : attestationCopy`Try again`}
+              </Button>
+            </div>
+          ) : (
+            review.approvalState !== "approved" && (
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeTargets.length > 0 ? (
+                    <>
+                      <Button
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => void decide(review, "share")}
+                      >
+                        <T>Approve on paired devices</T>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => void decide(review, "approve")}
+                      >
+                        <T>Approve here</T>
+                      </Button>
+                    </>
+                  ) : (
                     <Button
                       size="sm"
-                      disabled={busy || !review.eligible}
-                      onClick={() => void decide(review, "share")}
-                    >
-                      <T>Approve on paired devices</T>
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy || !review.eligible}
+                      disabled={busy}
                       onClick={() => void decide(review, "approve")}
                     >
-                      <T>Approve here</T>
+                      <T>Approve update</T>
                     </Button>
-                  </>
-                ) : (
-                  <Button
-                    size="sm"
-                    disabled={busy || !review.eligible}
-                    onClick={() => void decide(review, "approve")}
-                  >
-                    <T>Approve update</T>
-                  </Button>
+                  )}
+                </div>
+                {activeTargets.length > 0 && (
+                  <p className="text-2xs text-muted-foreground">
+                    {activeTargets
+                      .map((peer) => `${peer.label} · ${peer.id.slice(0, 6)}`)
+                      .join(", ")}
+                  </p>
                 )}
               </div>
-              {activeTargets.length > 0 && review.eligible && (
-                <p className="text-2xs text-muted-foreground">
-                  {activeTargets.map((peer) => `${peer.label} · ${peer.id.slice(0, 6)}`).join(", ")}
-                </p>
-              )}
-            </div>
+            )
           )}
           <details className="group">
             <summary className="flex cursor-pointer list-none items-center gap-1 text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">

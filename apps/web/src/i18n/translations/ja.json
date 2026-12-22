@@ -10935,6 +10935,7 @@
   "782df93fc65f936d": "The conversation is not affected. The current title stays until a title is generated or you rename the thread.",
   "42bb4abcf14d12b6": "Review the pending attestation update",
   "8e172965a57a4524": "Retrying succeeds only after the attestation check passes. Review the new version here; approving it needs your system authentication.",
+  "1f1dd01c32669a00": "再試行は構成証明チェックに通った後にのみ成功します。ここでペアリング済み端末で承認するか、次の上の T3 Attested で更新を確認してください:",
   "3c5fc7d31968bf44": "Retrying succeeds only after the attestation check passes. Review the pending update in T3 Attested on",
   "a78b9776c0784943": "エージェント",
   "4a6f2a7f22f6edd4": "推論レベル",

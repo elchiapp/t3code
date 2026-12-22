@@ -1,5 +1,8 @@
 import type { AttestationVersionReview as Review } from "@t3tools/contracts";
-import { registerDeviceVersionOperations } from "@t3tools/client-runtime/attestation";
+import {
+  clientAttestation,
+  registerDeviceVersionOperations,
+} from "@t3tools/client-runtime/attestation";
 import { expect, it } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { AttestationVersionReview } from "./AttestationVersionReview";
@@ -69,6 +72,100 @@ it("keeps an authenticated approval when the review closes while the password pr
     expect(cancelled).not.toContain("tinfoil-1");
     // Reviews nobody is deciding are still released.
     expect(cancelled).toContain("firmware-1");
+  } finally {
+    unregister();
+  }
+});
+
+it("surfaces the failure explanation inline and offers retry instead of a disabled approve button when ineligible", async () => {
+  const explanation =
+    "Fresh evidence did not pass: Code measurement mismatch: The SNP measurement from the enclave does not match the expected measurement from the signed release";
+  let checks = 0;
+  const unregister = registerDeviceVersionOperations({
+    review: async () => {
+      checks++;
+      return [
+        {
+          ...review(`tinfoil-${checks}`, "inference-release"),
+          version: "Unavailable",
+          fingerprint: "",
+          previousVersion: null,
+          previousFingerprint: null,
+          eligible: false,
+          approvalState: "rejected",
+          explanation,
+        },
+      ];
+    },
+    decide: async () => "cancelled",
+  });
+  try {
+    await using screen = await render(
+      <AttestationVersionReview
+        origin={origin}
+        onChanged={() => {}}
+        components={["inference-release"]}
+        needsApproval
+      />,
+    );
+    await expect.element(screen.getByText(explanation, { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Approve update" }))
+      .not.toBeInTheDocument();
+    const retry = screen.getByRole("button", { name: "Try again" });
+    await expect.element(retry).toBeEnabled();
+    await retry.click();
+    await expect.poll(() => checks).toBe(2);
+    // Expanding Update details does not duplicate the inline failure explanation.
+    await screen.getByText("Update details", { exact: true }).click();
+    await expect.element(screen.getByText(explanation, { exact: true })).toBeVisible();
+  } finally {
+    unregister();
+  }
+});
+
+it("reloads an open review automatically when a paired approval lands via versionsChanged", async () => {
+  let approved = false;
+  const unregister = registerDeviceVersionOperations({
+    review: async () => [
+      approved
+        ? {
+            ...review("tinfoil-2", "inference-release"),
+            version: "v0.0.193",
+            approvalState: "approved",
+          }
+        : {
+            ...review("tinfoil-1", "inference-release"),
+            version: "Unavailable",
+            fingerprint: "",
+            previousVersion: null,
+            previousFingerprint: null,
+            eligible: false,
+            approvalState: "rejected",
+            explanation: "Fresh evidence did not pass: Code measurement mismatch",
+          },
+    ],
+    decide: async () => "cancelled",
+  });
+  try {
+    await using screen = await render(
+      <AttestationVersionReview
+        origin={origin}
+        onChanged={() => {}}
+        components={["inference-release"]}
+        needsApproval
+      />,
+    );
+    await expect
+      .element(screen.getByText("Fresh evidence did not pass: Code measurement mismatch"))
+      .toBeVisible();
+
+    approved = true;
+    clientAttestation.versionsChanged();
+
+    await expect.element(screen.getByText("No updates need approval.")).toBeVisible();
+    await expect.element(screen.getByText("v0.0.193", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Approved", { exact: true })).toBeVisible();
   } finally {
     unregister();
   }

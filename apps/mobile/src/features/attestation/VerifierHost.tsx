@@ -184,11 +184,14 @@ export function VerifierHost() {
               detail: string;
             },
         });
-      const resetVerifier = () => {
+      const invalidate = () => {
         verify.current = makeVerifier();
-        if (ready.current) clientAttestation.setDeviceVerifier(verify.current);
+        if (ready.current) {
+          clientAttestation.setDeviceVerifier(verify.current);
+          clientAttestation.versionsChanged();
+        }
       };
-      resetVerifier();
+      verify.current = makeVerifier();
       let authenticating: string | undefined;
       const operations: DeviceApprovalOperations = {
         review: async (origin) => {
@@ -264,7 +267,7 @@ export function VerifierHost() {
         },
         read: mobileVersionStore.read,
         write: mobileVersionStore.write,
-        invalidate: resetVerifier,
+        invalidate,
       };
       const approvals = createDeviceApprovalController(operations, Date.now, () =>
         Crypto.randomUUID(),

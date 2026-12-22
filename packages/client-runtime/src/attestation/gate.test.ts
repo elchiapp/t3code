@@ -613,5 +613,18 @@ describe("client attestation gate", () => {
       expect(gate.canProceed(local, "tinfoil")).toBe(true);
       expect(updates).toContain("approval_required");
     });
+
+    it("notifies onVersionsChanged listeners until unsubscribed", () => {
+      const gate = make(async () => verified());
+      let calls = 0;
+      const unsubscribe = gate.onVersionsChanged(() => {
+        calls++;
+      });
+      gate.versionsChanged();
+      expect(calls).toBe(1);
+      unsubscribe();
+      gate.versionsChanged();
+      expect(calls).toBe(1);
+    });
   });
 });

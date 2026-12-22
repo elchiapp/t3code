@@ -3,9 +3,13 @@ import { useGT as useAttestationCopy } from "gt-react";
 import { msg } from "gt-react";
 import { m as resolveAttestationCopy } from "../../i18n/messages";
 import type { EnvironmentId, OrchestrationV2TitleGenerationFailure } from "@t3tools/contracts";
-import { localAttestationOrigin } from "@t3tools/client-runtime/attestation";
+import {
+  deviceSharing,
+  localAttestationOrigin,
+  subscribeDeviceVersionOperations,
+} from "@t3tools/client-runtime/attestation";
 import { TriangleAlertIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useOriginAttestation } from "../../attestation/useOriginAttestation";
 import { useEnvironmentHttpBaseUrl } from "../../state/environments";
 import { Button } from "../ui/button";
@@ -47,16 +51,53 @@ export function TitleGenerationFailureNotice({
 }) {
   const attestationCopy = useAttestationCopy();
   const [open, setOpen] = useState(false);
+  const [hasReadyPeer, setHasReadyPeer] = useState(false);
+  const sharing = useSyncExternalStore(
+    subscribeDeviceVersionOperations,
+    deviceSharing,
+    () => undefined,
+  );
   const label = regenerating ? "Generating title…" : titleGenerationFailureLabel(failure);
   const blocked = failure.reason === "attestation_blocked";
-  // The gate that refused the request runs next to the server. Only a client on the same
-  // machine can review its pending update; elsewhere, point at that machine instead.
+  const isLocal = Boolean(attestation && localAttestationOrigin(attestation.origin));
+  const remoteReviewTarget = blocked && !isLocal ? attestation?.vmOrigin : undefined;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Checks whether a paired device is online so remote blocked titles can be approved via paired-device sharing.
+  useEffect(() => {
+    if (!open || !remoteReviewTarget || !sharing) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = async () => {
+      try {
+        const status = await sharing({ action: "status" });
+        if (!active) return;
+        setHasReadyPeer(status.peers.some((peer) => peer.ready));
+        if (status.peers.length > 0) timer = setTimeout(() => void check(), 2500);
+      } catch {
+        if (active) setHasReadyPeer(false);
+      }
+    };
+    void check();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [open, remoteReviewTarget, sharing]);
+
+  // The gate that refused the request runs next to the server. A client on the same
+  // machine can always review its pending update; a remote client can also review inline
+  // when paired-device sharing has a ready peer to deliver the signed approval to.
+  const canReviewViaPairing = Boolean(remoteReviewTarget && sharing && hasReadyPeer);
   const reviewOrigin =
-    blocked && attestation && localAttestationOrigin(attestation.origin)
-      ? attestation.vmOrigin
-      : undefined;
+    blocked && attestation && (isLocal || canReviewViaPairing) ? attestation.vmOrigin : undefined;
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setHasReadyPeer(false);
+      }}
+    >
       <PopoverTrigger
         render={
           <button
@@ -100,16 +141,27 @@ export function TitleGenerationFailureNotice({
                   <T>Review the pending attestation update</T>
                 </p>
                 <p className="text-muted-foreground">
-                  <T>
-                    Retrying succeeds only after the attestation check passes. Review the new
-                    version here; approving it needs your system authentication.
-                  </T>
+                  {isLocal ? (
+                    <T>
+                      Retrying succeeds only after the attestation check passes. Review the new
+                      version here; approving it needs your system authentication.
+                    </T>
+                  ) : (
+                    <>
+                      <T>
+                        Retrying succeeds only after the attestation check passes. Approve on paired
+                        devices here, or review the update in T3 Attested on
+                      </T>{" "}
+                      {environmentLabel ?? attestationCopy`the machine running this thread`}.
+                    </>
+                  )}
                 </p>
                 <AttestationVersionReview
                   origin={reviewOrigin}
                   onChanged={() => attestation?.recheck?.()}
                   components={["inference-release"]}
                   needsApproval
+                  management={!isLocal}
                 />
               </section>
             ) : (

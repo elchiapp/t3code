@@ -1,4 +1,5 @@
 import { CommandId, type OrchestrationV2TitleGenerationFailure } from "@t3tools/contracts";
+import { registerDeviceVersionOperations } from "@t3tools/client-runtime/attestation";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -46,6 +47,96 @@ it("points at the machine that runs the gate when this client cannot review it",
   await expect
     .element(page.getByText("Review the pending attestation update"))
     .not.toBeInTheDocument();
+});
+
+it("offers inline paired-device approval on a remote thread when a paired device is ready", async () => {
+  const unregister = registerDeviceVersionOperations({
+    review: async () => [
+      {
+        id: "tinfoil-1",
+        origin: "https://vm.example:8446",
+        component: "inference-release",
+        targetOrigin: "https://inference.example",
+        binding: "tinfoilsh/confidential-model-router",
+        vendor: "Tinfoil",
+        title: "Inference software release",
+        version: "v0.0.193",
+        fingerprint: "b".repeat(64),
+        previousVersion: "v0.0.191",
+        previousFingerprint: "c".repeat(64),
+        eligible: true,
+        approvalState: "required",
+        explanation: "Evidence checks passed.",
+        changes: [],
+        links: [],
+        sourceAvailability: "Source identified.",
+        expiresAt: 4_102_444_800_000,
+      },
+    ],
+    decide: async () => "cancelled",
+    deviceSharing: async () => ({
+      pairing: false,
+      online: true,
+      peers: [{ label: "MacBook Pro", id: "abcdef123456", code: "", ready: true }],
+      offers: [],
+    }),
+  });
+  try {
+    await using screen = await render(
+      <TitleGenerationFailureNotice
+        failure={blocked}
+        regenerating={false}
+        canRetry
+        onRetry={() => {}}
+        environmentLabel="Marco's MacBook Pro"
+        attestation={{ origin: "http://100.64.0.5:3773", vmOrigin: "https://vm.example:8446" }}
+      />,
+    );
+    await screen.getByRole("button", { name: "Title blocked by attestation" }).click();
+    await expect.element(page.getByText("Review the pending attestation update")).toBeVisible();
+    await expect
+      .element(page.getByText(/Approve on paired devices here.*Marco's MacBook Pro/))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Approve on paired devices" }))
+      .toBeVisible();
+  } finally {
+    unregister();
+  }
+});
+
+it("keeps pointing at the remote machine when paired devices are offline", async () => {
+  const unregister = registerDeviceVersionOperations({
+    review: async () => [],
+    decide: async () => "cancelled",
+    deviceSharing: async () => ({
+      pairing: false,
+      online: false,
+      peers: [{ label: "MacBook Pro", id: "abcdef123456", code: "", ready: false }],
+      offers: [],
+    }),
+  });
+  try {
+    await using screen = await render(
+      <TitleGenerationFailureNotice
+        failure={blocked}
+        regenerating={false}
+        canRetry
+        onRetry={() => {}}
+        environmentLabel="Marco's MacBook Pro"
+        attestation={{ origin: "http://100.64.0.5:3773", vmOrigin: "https://vm.example:8446" }}
+      />,
+    );
+    await screen.getByRole("button", { name: "Title blocked by attestation" }).click();
+    await expect
+      .element(page.getByText(/Review the pending update in T3 Attested on Marco's MacBook Pro/))
+      .toBeVisible();
+    await expect
+      .element(page.getByText("Review the pending attestation update"))
+      .not.toBeInTheDocument();
+  } finally {
+    unregister();
+  }
 });
 
 it("disables retry while a title is being generated or without permission", async () => {

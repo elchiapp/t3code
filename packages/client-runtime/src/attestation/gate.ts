@@ -109,6 +109,7 @@ export interface AttestationConfirmation {
 
 export class ClientAttestationGate {
   private readonly versionReviewListeners = new Set<(origin: string) => void>();
+  private readonly versionChangeListeners = new Set<() => void>();
   private readonly entries = new Map<string, Entry>();
   private readonly overriddenThreads = new Map<string, Set<string>>();
   private verify: (request: AttestationRequest) => Promise<AttestationStatus>;
@@ -171,6 +172,14 @@ export class ClientAttestationGate {
     this.invalidate();
     for (const [origin, entry] of this.entries)
       if (entry.listeners.size > 0) void this.refresh(origin, true);
+    for (const listener of this.versionChangeListeners) listener();
+  }
+
+  onVersionsChanged(listener: () => void): () => void {
+    this.versionChangeListeners.add(listener);
+    return () => {
+      this.versionChangeListeners.delete(listener);
+    };
   }
 
   setOverrideConfirmation(

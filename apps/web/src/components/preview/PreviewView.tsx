@@ -7,7 +7,10 @@ import type {
   DesktopPreviewAnnotationVoiceConfig,
   DesktopPreviewScreenshotArtifact,
 } from "@t3tools/contracts";
-import { previewStreamDownloadUrl } from "@t3tools/client-runtime/preview/server-browser-stream";
+import {
+  previewStreamDownloadUrl,
+  type PreviewStreamControl,
+} from "@t3tools/client-runtime/preview/server-browser-stream";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -260,8 +263,13 @@ export function PreviewView({
       setServerToolbarWidth(Math.max(1, Math.round(entry?.contentRect.width ?? 0))),
     );
   }, [serverToolbarShown]);
-  const [serverControlledTabId, setServerControlledTabId] = useState<string | null>(null);
-  const serverInputDisabled = isServerTab && serverControlledTabId !== runtimeTabId;
+  const [serverControl, setServerControl] = useState<{
+    readonly tabId: string;
+    readonly controller: PreviewStreamControl["controller"];
+  } | null>(null);
+  const activeServerController =
+    isServerTab && serverControl?.tabId === runtimeTabId ? serverControl.controller : null;
+  const serverInputDisabled = isServerTab && activeServerController !== "you";
   const [serverStreamSettledTabId, setServerStreamSettledTabId] = useState<string | null>(null);
   // A desktop page that mounted before its tab went headless leaves its stale state here.
   const desktopOverlay =
@@ -278,6 +286,11 @@ export function PreviewView({
   const serverStreamPending =
     isServerTab && !showEmptyState && !isUnreachable && serverStreamSettledTabId !== runtimeTabId;
   const controller = desktopOverlay?.controller ?? "none";
+  const agentInControl =
+    visible &&
+    !showEmptyState &&
+    !isUnreachable &&
+    (isServerTab ? activeServerController === "agent" : controller === "agent");
   const viewport = snapshot?.viewport ?? FILL_PREVIEW_VIEWPORT;
   const serverLockedAspectRatio = lockedViewportAspectRatio(serverAspectRatio, viewport);
   if (viewport._tag !== "fill" && serverLockedAspectRatio !== serverAspectRatio) {
@@ -993,10 +1006,21 @@ export function PreviewView({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col bg-background"
+      className={cn(
+        "relative flex min-h-0 flex-1 flex-col bg-background",
+        agentInControl && "overflow-hidden rounded-xl",
+      )}
       data-thread-key={scopedThreadKey(threadRef)}
       data-preview-view
+      data-agent-controlled={agentInControl ? "true" : undefined}
     >
+      {agentInControl ? (
+        <div
+          aria-hidden="true"
+          data-preview-agent-control-border=""
+          className="preview-agent-control-glow pointer-events-none absolute inset-0 z-[35] rounded-[inherit] transition-opacity duration-200 starting:opacity-0 motion-reduce:transition-none"
+        />
+      ) : null}
       {pickActive && runtimeTabId && annotationVoice ? (
         <PreviewAnnotationSpeech
           key={annotationVoice.sessionId}
@@ -1120,7 +1144,9 @@ export function PreviewView({
                 onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
                 onControl={(control) =>
-                  setServerControlledTabId(control?.controller === "you" ? runtimeTabId : null)
+                  setServerControl(
+                    control ? { tabId: runtimeTabId, controller: control.controller } : null,
+                  )
                 }
                 onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "panel")}
                 // Stays connected under the empty state so a URL picked there reaches the page.

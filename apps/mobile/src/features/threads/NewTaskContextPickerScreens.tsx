@@ -23,6 +23,7 @@ import { T, useGT, useMessages, Var } from "gt-react-native";
 import { m } from "../../i18n/messages";
 import { useRef, useState, type ReactNode } from "react";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
+import { foldSearchText } from "@t3tools/shared/path";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -212,8 +213,25 @@ export function NewTaskEnvironmentPickerRouteScreen() {
   const { onSetEnvironmentPinned } = useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const pinnedEnvironments = flow.environments.filter((environment) => environment.isPinned);
-  const otherEnvironments = flow.environments.filter((environment) => !environment.isPinned);
+  const [environmentQuery, setEnvironmentQuery] = useState("");
+  const search: AppBarSearch = {
+    value: environmentQuery,
+    onChangeText: setEnvironmentQuery,
+    placeholder: gt`Search hosts...`,
+    clearAccessibilityLabel: gt`Clear host search`,
+    mode: "inline",
+    compactToolbar: true,
+  };
+  const searchToolbarInset = useSearchToolbarInset(search);
+  const normalizedQuery = foldSearchText(environmentQuery.trim());
+  const visibleEnvironments =
+    normalizedQuery.length > 0
+      ? flow.environments.filter((environment) =>
+          foldSearchText(environment.environmentLabel).includes(normalizedQuery),
+        )
+      : flow.environments;
+  const pinnedEnvironments = visibleEnvironments.filter((environment) => environment.isPinned);
+  const otherEnvironments = visibleEnvironments.filter((environment) => !environment.isPinned);
   const renderRows = (environments: typeof flow.environments) => (
     <PickerSurface>
       {environments.map((environment, index) => (
@@ -241,19 +259,34 @@ export function NewTaskEnvironmentPickerRouteScreen() {
   );
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>
-      <AppBar title={gt`Environment`} hideBottomBorder onBack={() => navigation.goBack()} />
+      <AppBar
+        title={gt`Environment`}
+        hideBottomBorder
+        onBack={() => navigation.goBack()}
+        search={search}
+      />
       <ScreenContent>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={{
-            paddingBottom: Math.max(insets.bottom, 16) + 16,
+            paddingBottom: searchToolbarInset
+              ? searchToolbarInset + 16
+              : Math.max(insets.bottom, 16) + 16,
             paddingHorizontal: 16,
             paddingTop: 16,
             gap: 20,
           }}
+          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+          keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {pinnedEnvironments.length > 0 ? (
+          {visibleEnvironments.length === 0 ? (
+            <View className="items-center py-8">
+              <Text className="text-center text-sm text-foreground-muted">
+                <T>No hosts found.</T>
+              </Text>
+            </View>
+          ) : pinnedEnvironments.length > 0 ? (
             <>
               <View className="gap-2">
                 <Text className="px-1 text-xs font-t3-bold uppercase text-foreground-muted">
@@ -271,7 +304,7 @@ export function NewTaskEnvironmentPickerRouteScreen() {
               ) : null}
             </>
           ) : (
-            renderRows(flow.environments)
+            renderRows(visibleEnvironments)
           )}
         </ScrollView>
       </ScreenContent>

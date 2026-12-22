@@ -17,6 +17,7 @@ export function RightPanelResizeHandle({ handlers, className, label, ...separato
       role="separator"
       aria-label={label}
       aria-orientation="vertical"
+      data-right-panel-resize-handle=""
       {...separatorProps}
       className={cn(
         "group absolute inset-y-0 left-0 z-40 w-1 cursor-col-resize touch-none select-none any-pointer-coarse:w-2",

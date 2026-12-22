@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import { foldSearchText } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -154,6 +155,7 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation();
+  const [query, setQuery] = useState("");
   const { targets, allProjects, environmentId, project, workspaceMode } = useNewChatContext(
     props.draft,
   );
@@ -193,8 +195,13 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
     }
     navigation.goBack();
   };
-  const pinnedTargets = targets.filter((target) => target.pinned);
-  const otherTargets = targets.filter((target) => !target.pinned);
+  const normalizedQuery = foldSearchText(query.trim());
+  const visibleTargets =
+    normalizedQuery.length > 0
+      ? targets.filter((target) => foldSearchText(target.label).includes(normalizedQuery))
+      : targets;
+  const pinnedTargets = visibleTargets.filter((target) => target.pinned);
+  const otherTargets = visibleTargets.filter((target) => !target.pinned);
   const renderRows = (items: typeof targets) =>
     items.map((target) => (
       <EnvironmentRow
@@ -208,9 +215,18 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
     ));
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <NavigationBar title={{ text: m(msg("Environment")) }} />
+      <NavigationBar
+        title={{ text: m(msg("Environment")) }}
+        search={{ placeholder: m(msg("Search hosts")), onChange: setQuery }}
+      />
       <ScrollPage paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
-        {pinnedTargets.length > 0 ? (
+        {visibleTargets.length === 0 ? (
+          <View key="none" layout={{ alignItems: "center", padding: 24, paddingTop: 32 }}>
+            <Text fontSize={14} color={theme.muted}>
+              {m(msg("No hosts found."))}
+            </Text>
+          </View>
+        ) : pinnedTargets.length > 0 ? (
           <View layout={{ gap: 20 }}>
             <GroupedSection
               key="pinned"
@@ -230,7 +246,7 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
             ) : null}
           </View>
         ) : (
-          <GroupedSection key="environments">{renderRows(targets)}</GroupedSection>
+          <GroupedSection key="environments">{renderRows(visibleTargets)}</GroupedSection>
         )}
       </ScrollPage>
     </View>

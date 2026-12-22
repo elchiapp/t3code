@@ -1183,6 +1183,8 @@
   "63017a5a1c6eb4e8": "Offline",
   "55393098bd856131": ["Próxima reconexão às ", ["time"]],
   "25182e5ca205e3b4": "Reconectar agora",
+  "9c2e69233b2aa4b5": "Pesquisar hosts",
+  "55e7410deecd5506": "Nenhum host encontrado.",
   "ef49c6f22f633457": "Fixados",
   "aeb972e11dbabcdc": "Outros ambientes",
   "d485924edc843cf7": "Não foi possível começar sem projeto",
@@ -13145,6 +13147,8 @@
   "d026e4c5624bd14c": ["Fixar ", ["title"]],
   "49c9b8a07b7e7cf2": ["Ocultar detalhes da conexão de ", ["title"]],
   "c13537d20c3ff6a9": ["Mostrar detalhes da conexão de ", ["title"]],
+  "d8b8e1411cf78654": "Pesquisar hosts...",
+  "95e34acf20bd4231": "Limpar pesquisa de hosts",
   "dd4665158847ac53": "Limpar pesquisa de branches",
   "7428cee66ea1309a": [
     "Próxima reconexão às ",
@@ -13153,6 +13157,7 @@
       "v": "v"
     }
   ],
+  "87f77d78b4bac838": "Nenhum host encontrado.",
   "bfa67bf6b0dd1bdf": "Trocando de branch...",
   "2bc2042ad0d9099f": "Thread anexada indisponível",
   "e0739762afd0b0ff": [

@@ -1293,6 +1293,8 @@
   "63017a5a1c6eb4e8": "Offline",
   "55393098bd856131": ["Następne ponowne połączenie o ", ["time"]],
   "25182e5ca205e3b4": "Połącz ponownie",
+  "9c2e69233b2aa4b5": "Szukaj hostów",
+  "55e7410deecd5506": "Nie znaleziono hostów.",
   "ef49c6f22f633457": "Przypięte",
   "aeb972e11dbabcdc": "Pozostałe środowiska",
   "d485924edc843cf7": "Nie udało się uruchomić bez projektu",
@@ -14211,6 +14213,8 @@
   "d026e4c5624bd14c": ["Przypnij ", ["title"]],
   "49c9b8a07b7e7cf2": ["Ukryj szczegóły połączenia dla ", ["title"]],
   "c13537d20c3ff6a9": ["Pokaż szczegóły połączenia dla ", ["title"]],
+  "d8b8e1411cf78654": "Szukaj hostów...",
+  "95e34acf20bd4231": "Wyczyść wyszukiwanie hostów",
   "dd4665158847ac53": "Wyczyść wyszukiwanie gałęzi",
   "7428cee66ea1309a": [
     "Następne ponowne połączenie o ",
@@ -14219,6 +14223,7 @@
       "v": "v"
     }
   ],
+  "87f77d78b4bac838": "Nie znaleziono hostów.",
   "bfa67bf6b0dd1bdf": "Przełączanie gałęzi...",
   "2bc2042ad0d9099f": "Dołączony wątek niedostępny",
   "e0739762afd0b0ff": [

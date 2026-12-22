@@ -1,4 +1,6 @@
+import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { foldSearchText } from "@t3tools/shared/path";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   ClipboardApiUnavailableError,
@@ -38,7 +40,7 @@ import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
-import { ProjectPinButton } from "./ProjectPinButton";
+import { isProjectPinShortcut, ProjectPinButton } from "./ProjectPinButton";
 import { useProject, useThreadShellsForProjectRefs } from "../state/entities";
 import {
   ADD_TO_MACHINE_LABEL_CLASS,
@@ -77,6 +79,7 @@ import {
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
+  MenuSearchInput,
   MenuSeparator,
   MenuSub,
   MenuSubPopup,
@@ -218,6 +221,7 @@ const RunContextSelector = memo(function RunContextSelector({
   const gt = useGT();
   const m = useMessages();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [hostQuery, setHostQuery] = useState("");
   const setEnvironmentPinned = useSetEnvironmentPinned();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const pinShortcutLabel = shortcutLabelForCommand(keybindings, "thread.pin");
@@ -330,8 +334,33 @@ const RunContextSelector = memo(function RunContextSelector({
     );
   }
 
-  return (
-    <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+  const showHostSection = Boolean(
+    availableEnvironments &&
+    ((showEnvironmentPicker && onEnvironmentChange) || addTargets.length > 0),
+  );
+  const showHostSearch = Boolean(
+    availableEnvironments && showEnvironmentPicker && onEnvironmentChange && !envLocked,
+  );
+  const normalizedHostQuery = showHostSearch ? foldSearchText(hostQuery.trim()) : "";
+  const isSearchingHosts = normalizedHostQuery.length > 0;
+  const autoLabel = autoEnvironmentLabel ?? gt`Auto balance`;
+  const showAutoOption =
+    Boolean(onAutoEnvironment) &&
+    (!isSearchingHosts || foldSearchText(autoLabel).includes(normalizedHostQuery));
+  const visibleEnvironments = isSearchingHosts
+    ? orderedEnvironments.filter((env) => foldSearchText(env.label).includes(normalizedHostQuery))
+    : orderedEnvironments;
+  // Base UI focuses a Menu.List on click open; keep menus without a search input as they were.
+  const Items = showHostSearch ? MenuPrimitive.List : Fragment;
+
+  const menu = (
+    <Menu
+      open={menuOpen}
+      onOpenChange={(nextOpen) => {
+        setMenuOpen(nextOpen);
+        if (!nextOpen) setHostQuery("");
+      }}
+    >
       <MenuTrigger
         render={isPanel ? <ThreadDetailsControl part="select" /> : <ComposerControl size="xs" />}
         className={isPanel ? undefined : "min-w-0 max-w-[48%] flex-initial justify-start"}
@@ -368,7 +397,9 @@ const RunContextSelector = memo(function RunContextSelector({
             ? "w-(--anchor-width)"
             : previousWorktreeLabel
               ? "w-[min(21rem,calc(100vw-2rem))]"
-              : undefined
+              : showHostSearch
+                ? "w-64"
+                : undefined
         }
         onKeyDown={(event) =>
           handleHighlightedPinKeyDown(
@@ -381,144 +412,219 @@ const RunContextSelector = memo(function RunContextSelector({
         }
         {...(!isPanel ? composerFloatingLayerProps : {})}
       >
-        {availableEnvironments &&
-        ((showEnvironmentPicker && onEnvironmentChange) || addTargets.length > 0) ? (
-          <>
-            <MenuGroup>
-              <MenuGroupLabel>
-                <T>Run on</T>
-              </MenuGroupLabel>
-              <MenuRadioGroup
-                value={autoEnvironmentLabel ? "auto" : environmentId}
-                onValueChange={(value) =>
-                  value === "auto"
-                    ? onAutoEnvironment?.()
-                    : onEnvironmentChange?.(value as EnvironmentId)
+        {showHostSearch ? (
+          <MenuSearchInput
+            autoFocus
+            render={<MenuPrimitive.Input />}
+            value={hostQuery}
+            onChange={(event) => setHostQuery(event.currentTarget.value)}
+            placeholder={gt`Search hosts...`}
+            aria-label={gt`Search hosts`}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              const popup = event.currentTarget.closest<HTMLElement>('[data-slot="menu-popup"]');
+              if (popup && isProjectPinShortcut(event, keybindings)) {
+                const highlighted = popup.querySelector<HTMLElement>(
+                  "[data-highlighted][data-pin-item-id]",
+                );
+                const itemId = highlighted?.dataset.pinItemId;
+                const env = itemId
+                  ? orderedEnvironments.find((candidate) => candidate.environmentId === itemId)
+                  : undefined;
+                if (env) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setEnvironmentPinned(env.environmentId, !env.pinned);
                 }
-              >
-                {onAutoEnvironment && (
-                  <MenuRadioItem
-                    value="auto"
-                    disabled={envLocked}
-                    closeOnClick
-                    onClick={() => {
-                      if (autoEnvironmentLabel) onAutoEnvironment?.();
-                    }}
+                return;
+              }
+              if (
+                event.key === "Enter" &&
+                isSearchingHosts &&
+                !event.altKey &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.shiftKey
+              ) {
+                const highlighted = popup?.querySelector<HTMLElement>("[data-highlighted]");
+                if (highlighted) return;
+                const firstEnv = visibleEnvironments[0];
+                if (firstEnv) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onEnvironmentChange?.(firstEnv.environmentId);
+                  setMenuOpen(false);
+                  setHostQuery("");
+                } else if (showAutoOption) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onAutoEnvironment?.();
+                  setMenuOpen(false);
+                  setHostQuery("");
+                }
+              }
+            }}
+          />
+        ) : null}
+        <Items>
+          {showHostSection ? (
+            <>
+              <MenuGroup>
+                {!isSearchingHosts ? (
+                  <MenuGroupLabel>
+                    <T>Run on</T>
+                  </MenuGroupLabel>
+                ) : null}
+                {isSearchingHosts && visibleEnvironments.length === 0 && !showAutoOption ? (
+                  <MenuItem disabled>
+                    <T>No hosts found.</T>
+                  </MenuItem>
+                ) : (
+                  <MenuRadioGroup
+                    value={autoEnvironmentLabel ? "auto" : environmentId}
+                    onValueChange={(value) =>
+                      value === "auto"
+                        ? onAutoEnvironment?.()
+                        : onEnvironmentChange?.(value as EnvironmentId)
+                    }
                   >
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <ScaleIcon className="size-3" aria-hidden="true" />
-                      <span className="min-w-0 truncate">
-                        {autoEnvironmentLabel ?? gt`Auto balance`}
-                      </span>
-                    </span>
-                  </MenuRadioItem>
-                )}
-                {orderedEnvironments.map((env, index) => {
-                  const showPinnedBreak = isPinnedSectionBoundary(
-                    orderedEnvironments,
-                    index,
-                    (candidate) => candidate.pinned === true,
-                  );
-                  return (
-                    <Fragment key={env.environmentId}>
-                      {showPinnedBreak ? <MenuSeparator /> : null}
+                    {showAutoOption ? (
                       <MenuRadioItem
-                        data-pin-item-id={env.environmentId}
-                        disabled={
-                          envLocked || (!onEnvironmentChange && env.environmentId !== environmentId)
-                        }
-                        value={env.environmentId}
+                        value="auto"
+                        disabled={envLocked}
                         closeOnClick
-                      >
-                        <span className="flex w-full min-w-0 items-center gap-1.5">
-                          <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
-                          <span className="min-w-0 flex-1 truncate">{env.label}</span>
-                          <ProjectPinButton
-                            name={env.label}
-                            pinned={env.pinned === true}
-                            shortcutLabel={pinShortcutLabel}
-                            onToggle={() => setEnvironmentPinned(env.environmentId, !env.pinned)}
-                          />
-                        </span>
-                      </MenuRadioItem>
-                    </Fragment>
-                  );
-                })}
-              </MenuRadioGroup>
-              {addTargets.length > 0 ? (
-                <MenuSub>
-                  <MenuSubTrigger>
-                    <span className={ADD_TO_MACHINE_LABEL_CLASS}>
-                      <PlusIcon className="size-3" />
-                      <span className="min-w-0 truncate">
-                        <T>Add to another machine</T>
-                      </span>
-                    </span>
-                  </MenuSubTrigger>
-                  <MenuSubPopup {...(!isPanel ? composerFloatingLayerProps : {})}>
-                    {addTargets.map((target) => (
-                      <MenuItem
-                        key={target.environmentId}
-                        onClick={() => onAddToMachine(target.environmentId)}
+                        onClick={() => {
+                          if (autoEnvironmentLabel) onAutoEnvironment?.();
+                        }}
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
-                          <EnvironmentMachineIcon kind={target.machine} className="size-3" />
-                          <span className="min-w-0 truncate">{target.label}</span>
+                          <ScaleIcon className="size-3" aria-hidden="true" />
+                          <span className="min-w-0 truncate">{autoLabel}</span>
                         </span>
-                      </MenuItem>
-                    ))}
-                  </MenuSubPopup>
-                </MenuSub>
-              ) : null}
-            </MenuGroup>
-            {offersWorkspaceModes ? <MenuSeparator /> : null}
-          </>
-        ) : null}
-        {offersWorkspaceModes ? (
-          <MenuGroup>
-            <MenuGroupLabel>
-              <T>Workspace</T>
-            </MenuGroupLabel>
-            <MenuRadioGroup
-              value={effectiveEnvMode}
-              onValueChange={(value) => {
-                if (value === "previous-worktree") {
-                  onUsePreviousWorktree();
-                  return;
-                }
-                onEnvModeChange(value as EnvMode);
-              }}
-            >
-              <MenuRadioItem
-                disabled={envModeLocked || forceNewWorktree}
-                value="local"
-                closeOnClick
+                      </MenuRadioItem>
+                    ) : null}
+                    {visibleEnvironments.map((env, index) => {
+                      const showPinnedBreak =
+                        !isSearchingHosts &&
+                        isPinnedSectionBoundary(
+                          visibleEnvironments,
+                          index,
+                          (candidate) => candidate.pinned === true,
+                        );
+                      return (
+                        <Fragment key={env.environmentId}>
+                          {showPinnedBreak ? <MenuSeparator /> : null}
+                          <MenuRadioItem
+                            data-pin-item-id={env.environmentId}
+                            disabled={
+                              envLocked ||
+                              (!onEnvironmentChange && env.environmentId !== environmentId)
+                            }
+                            value={env.environmentId}
+                            closeOnClick
+                          >
+                            <span className="flex w-full min-w-0 items-center gap-1.5">
+                              <EnvironmentMachineIcon
+                                kind={env.machine}
+                                className="size-3 shrink-0"
+                              />
+                              <span className="min-w-0 flex-1 truncate">{env.label}</span>
+                              <ProjectPinButton
+                                name={env.label}
+                                pinned={env.pinned === true}
+                                shortcutLabel={pinShortcutLabel}
+                                onToggle={() =>
+                                  setEnvironmentPinned(env.environmentId, !env.pinned)
+                                }
+                              />
+                            </span>
+                          </MenuRadioItem>
+                        </Fragment>
+                      );
+                    })}
+                  </MenuRadioGroup>
+                )}
+                {!isSearchingHosts && addTargets.length > 0 ? (
+                  <MenuSub>
+                    <MenuSubTrigger>
+                      <span className={ADD_TO_MACHINE_LABEL_CLASS}>
+                        <PlusIcon className="size-3" />
+                        <span className="min-w-0 truncate">
+                          <T>Add to another machine</T>
+                        </span>
+                      </span>
+                    </MenuSubTrigger>
+                    <MenuSubPopup {...(!isPanel ? composerFloatingLayerProps : {})}>
+                      {addTargets.map((target) => (
+                        <MenuItem
+                          key={target.environmentId}
+                          onClick={() => onAddToMachine(target.environmentId)}
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <EnvironmentMachineIcon kind={target.machine} className="size-3" />
+                            <span className="min-w-0 truncate">{target.label}</span>
+                          </span>
+                        </MenuItem>
+                      ))}
+                    </MenuSubPopup>
+                  </MenuSub>
+                ) : null}
+              </MenuGroup>
+              {!isSearchingHosts && offersWorkspaceModes ? <MenuSeparator /> : null}
+            </>
+          ) : null}
+          {!isSearchingHosts && offersWorkspaceModes ? (
+            <MenuGroup>
+              <MenuGroupLabel>
+                <T>Workspace</T>
+              </MenuGroupLabel>
+              <MenuRadioGroup
+                value={effectiveEnvMode}
+                onValueChange={(value) => {
+                  if (value === "previous-worktree") {
+                    onUsePreviousWorktree();
+                    return;
+                  }
+                  onEnvModeChange(value as EnvMode);
+                }}
               >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  {activeWorktreePath ? (
-                    <FolderGitIcon className="size-3" />
-                  ) : (
-                    <FolderIcon className="size-3" />
-                  )}
-                  <MiddleTruncate value={resolveCurrentWorkspaceLabel(activeWorktreePath, m)} />
-                </span>
-              </MenuRadioItem>
-              <MenuRadioItem disabled={envModeLocked} value="worktree" closeOnClick>
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <FolderGit2Icon className="size-3" />
-                  <span className="min-w-0 truncate">{resolveEnvModeLabel("worktree", m)}</span>
-                </span>
-              </MenuRadioItem>
-              {previousWorktreeLabel ? (
-                <MenuRadioItem disabled={envModeLocked} value="previous-worktree" closeOnClick>
-                  <PreviousWorktreeItemContent branch={previousWorktreeBranch} />
+                <MenuRadioItem
+                  disabled={envModeLocked || forceNewWorktree}
+                  value="local"
+                  closeOnClick
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    {activeWorktreePath ? (
+                      <FolderGitIcon className="size-3" />
+                    ) : (
+                      <FolderIcon className="size-3" />
+                    )}
+                    <MiddleTruncate value={resolveCurrentWorkspaceLabel(activeWorktreePath, m)} />
+                  </span>
                 </MenuRadioItem>
-              ) : null}
-            </MenuRadioGroup>
-          </MenuGroup>
-        ) : null}
+                <MenuRadioItem disabled={envModeLocked} value="worktree" closeOnClick>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <FolderGit2Icon className="size-3" />
+                    <span className="min-w-0 truncate">{resolveEnvModeLabel("worktree", m)}</span>
+                  </span>
+                </MenuRadioItem>
+                {previousWorktreeLabel ? (
+                  <MenuRadioItem disabled={envModeLocked} value="previous-worktree" closeOnClick>
+                    <PreviousWorktreeItemContent branch={previousWorktreeBranch} />
+                  </MenuRadioItem>
+                ) : null}
+              </MenuRadioGroup>
+            </MenuGroup>
+          ) : null}
+        </Items>
       </MenuPopup>
     </Menu>
+  );
+
+  return showHostSearch ? (
+    <MenuPrimitive.FilterProvider filter={null}>{menu}</MenuPrimitive.FilterProvider>
+  ) : (
+    menu
   );
 });
 

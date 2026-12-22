@@ -1169,6 +1169,8 @@
   "63017a5a1c6eb4e8": "Offline",
   "55393098bd856131": ["Nästa återanslutning kl. ", ["time"]],
   "25182e5ca205e3b4": "Återanslut nu",
+  "9c2e69233b2aa4b5": "Sök värdar",
+  "55e7410deecd5506": "Inga värdar hittades.",
   "ef49c6f22f633457": "Fästa",
   "aeb972e11dbabcdc": "Andra miljöer",
   "d485924edc843cf7": "Kunde inte starta utan ett projekt",
@@ -13041,6 +13043,8 @@
   "d026e4c5624bd14c": ["Fäst ", ["title"]],
   "49c9b8a07b7e7cf2": ["Dölj anslutningsdetaljer för ", ["title"]],
   "c13537d20c3ff6a9": ["Visa anslutningsdetaljer för ", ["title"]],
+  "d8b8e1411cf78654": "Sök värdar...",
+  "95e34acf20bd4231": "Rensa värdsökning",
   "dd4665158847ac53": "Rensa grensökningen",
   "7428cee66ea1309a": [
     "Nästa återanslutning kl. ",
@@ -13049,6 +13053,7 @@
       "v": "v"
     }
   ],
+  "87f77d78b4bac838": "Inga värdar hittades.",
   "bfa67bf6b0dd1bdf": "Byter gren...",
   "2bc2042ad0d9099f": "Den bifogade tråden är inte tillgänglig",
   "e0739762afd0b0ff": [

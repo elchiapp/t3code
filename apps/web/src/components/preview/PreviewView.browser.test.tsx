@@ -7,12 +7,13 @@ import {
   FILL_PREVIEW_VIEWPORT,
   ThreadId,
 } from "@t3tools/contracts";
+import type { PreviewStreamControl } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
@@ -36,6 +37,7 @@ const mocks = vi.hoisted(() => ({
   loading: false,
   nativeServerTab: false,
   streamedServerTab: false,
+  onServerControl: null as ((control: PreviewStreamControl | null) => void) | null,
   serverEpoch: null as string | null,
   servers: [] as PreviewableServer[],
   recordingTabIds: new Set<string>(),
@@ -192,9 +194,13 @@ vi.mock(import("~/browser/browserViewportActions"), { spy: true });
 // The real surface opens a preview stream to the server; only its box matters here.
 vi.mock(import("~/browser/ServerBrowserSurface"), async (original) => ({
   ...(await original()),
-  ServerBrowserSurface: ((props: { className?: string }) => (
-    <div data-testid="server-browser-surface" className={props.className} />
-  )) as never,
+  ServerBrowserSurface: ((props: {
+    className?: string;
+    onControl?: (control: PreviewStreamControl | null) => void;
+  }) => {
+    mocks.onServerControl = props.onControl ?? null;
+    return <div data-testid="server-browser-surface" className={props.className} />;
+  }) as never,
 }));
 
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -238,6 +244,7 @@ function setup() {
   mocks.loading = false;
   mocks.nativeServerTab = false;
   mocks.streamedServerTab = false;
+  mocks.onServerControl = null;
   mocks.serverEpoch = null;
   mocks.servers = [];
   mocks.recordingTabIds = new Set();
@@ -302,5 +309,39 @@ describe("PreviewView", () => {
       .element(page.getByText("Open the chat this capture came from and try again."))
       .toBeVisible();
     expect(mocks.readArtifact).toHaveBeenCalledOnce();
+  });
+
+  it("shows the subtle glowing border around the browser sidebar only while the agent is in control", async () => {
+    setup();
+    mocks.streamedServerTab = true;
+    await using screen = await render(view());
+
+    expect(screen.container.querySelector("[data-preview-agent-control-border]")).toBeNull();
+
+    await act(() =>
+      mocks.onServerControl?.({
+        canOperate: true,
+        controller: "agent",
+        generation: 1,
+        dialog: null,
+      }),
+    );
+    expect(screen.container.querySelector("[data-preview-agent-control-border]")).not.toBeNull();
+    expect(
+      screen.container.querySelector("[data-preview-view]")?.getAttribute("data-agent-controlled"),
+    ).toBe("true");
+
+    await act(() =>
+      mocks.onServerControl?.({
+        canOperate: true,
+        controller: "you",
+        generation: 2,
+        dialog: null,
+      }),
+    );
+    expect(screen.container.querySelector("[data-preview-agent-control-border]")).toBeNull();
+    expect(
+      screen.container.querySelector("[data-preview-view]")?.getAttribute("data-agent-controlled"),
+    ).toBeNull();
   });
 });

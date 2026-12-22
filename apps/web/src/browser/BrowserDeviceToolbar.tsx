@@ -214,7 +214,7 @@ export function BrowserDeviceToolbar({
         >
           <SelectValue />
         </SelectTrigger>
-        <SelectPopup align="start" alignItemWithTrigger={false}>
+        <SelectPopup align="start" alignItemWithTrigger={false} data-preview-control-popup="">
           <SelectItem value={RESPONSIVE_VALUE}>{m(SELECT_ITEMS[0]!.label)}</SelectItem>
           <SelectGroup>
             <SelectGroupLabel>

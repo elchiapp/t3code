@@ -542,3 +542,95 @@ describe("ServerBrowserSurface frame cap", () => {
     expect(second.maxHeight).toBeGreaterThan(first.maxHeight);
   });
 });
+
+describe("ServerBrowserSurface control handoff", () => {
+  it("returns control to the agent when clicking or focusing outside the browser, but keeps control inside browser chrome and popups", async () => {
+    setup();
+    const container = document.createElement("div");
+    container.style.cssText = "width: 600px; height: 400px; display: flex;";
+    await using _screen = await render(
+      <div className="flex size-full">
+        <div className="flex-1">
+          <button type="button">Outside chat button</button>
+          <input aria-label="Outside composer" />
+        </div>
+        <div data-preview-view="" className="flex w-96 flex-col">
+          <button type="button">Browser chrome button</button>
+          <ServerBrowserSurface
+            environmentId={EnvironmentId.make("environment-handoff")}
+            threadId="thread-handoff"
+            tabId="tab-handoff"
+            visible
+            followSize={false}
+            className="flex-1"
+          />
+        </div>
+        <div data-preview-control-popup="">
+          <button type="button">Browser menu item</button>
+        </div>
+      </div>,
+      { container },
+    );
+
+    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalled());
+    const handlers = mocks.createClient.mock.calls.at(-1)![1];
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "you", generation: 1, dialog: null }),
+    );
+    mocks.sent.length = 0;
+
+    const buttons = [...container.querySelectorAll("button")];
+    const outsideButton = buttons.find((b) => b.textContent === "Outside chat button")!;
+    const chromeButton = buttons.find((b) => b.textContent === "Browser chrome button")!;
+    const popupButton = buttons.find((b) => b.textContent === "Browser menu item")!;
+    const outsideInput = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Outside composer"]',
+    )!;
+
+    // Clicking browser chrome or a portalled browser menu keeps control.
+    await userEvent.click(chromeButton);
+    await userEvent.click(popupButton);
+    expect(mocks.sent.filter((entry) => entry.type === "releaseControl")).toEqual([]);
+
+    // Clicking outside releases control once for this generation.
+    await userEvent.click(outsideButton);
+    expect(mocks.sent.filter((entry) => entry.type === "releaseControl")).toEqual([
+      { type: "releaseControl" },
+    ]);
+
+    // Server confirms agent took back control; control bar reflects agent state.
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "agent", generation: 3, dialog: null }),
+    );
+    expect(
+      container
+        .querySelector("[data-preview-control-bar]")
+        ?.getAttribute("data-preview-control-bar"),
+    ).toBe("agent");
+
+    // Re-taking control and moving focus outside via keyboard/programmatic focus also releases it.
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "you", generation: 4, dialog: null }),
+    );
+    mocks.sent.length = 0;
+    const browserInput = container.querySelector("textarea")!;
+    browserInput.focus();
+    outsideInput.focus();
+    await vi.waitFor(() =>
+      expect(mocks.sent.filter((entry) => entry.type === "releaseControl")).toEqual([
+        { type: "releaseControl" },
+      ]),
+    );
+
+    // Shift+Escape blurs the page input and releases control.
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "you", generation: 5, dialog: null }),
+    );
+    mocks.sent.length = 0;
+    browserInput.focus();
+    await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
+    expect(mocks.sent.filter((entry) => entry.type === "releaseControl")).toEqual([
+      { type: "releaseControl" },
+    ]);
+  });
+});

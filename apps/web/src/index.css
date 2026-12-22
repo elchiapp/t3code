@@ -2680,6 +2680,20 @@ code {
   }
 }
 
+.preview-agent-control-glow {
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in oklab, var(--primary) 52%, transparent),
+    inset 0 0 18px -2px color-mix(in oklab, var(--primary) 24%, transparent),
+    inset 0 0 36px -12px color-mix(in oklab, var(--primary) 16%, transparent);
+
+  @variant dark {
+    box-shadow:
+      inset 0 0 0 1.5px color-mix(in oklab, var(--primary) 64%, transparent),
+      inset 0 0 22px -2px color-mix(in oklab, var(--primary) 32%, transparent),
+      inset 0 0 42px -12px color-mix(in oklab, var(--primary) 20%, transparent);
+  }
+}
+
 /* Let the sortable rows open label clearance before painting the dividers.
    This runs once per pickup; rows retain dnd-kit's normal 200ms transitions. */
 .sidebar-drag-boundary-label {

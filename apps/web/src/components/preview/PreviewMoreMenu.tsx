@@ -96,7 +96,7 @@ export function PreviewMoreMenu({
   return (
     <Menu>
       <MenuTriggerButton />
-      <MenuPopup align="end" sideOffset={6}>
+      <MenuPopup align="end" sideOffset={6} data-preview-control-popup="">
         {actions.find ? (
           <MenuItem onClick={actions.find} disabled={disabled}>
             <T>Find on page</T>
@@ -126,7 +126,7 @@ export function PreviewMoreMenu({
           <MenuSubTrigger disabled={disabled}>
             <T>Appearance</T>
           </MenuSubTrigger>
-          <MenuSubPopup>
+          <MenuSubPopup data-preview-control-popup="">
             <MenuRadioGroup
               value={colorScheme}
               onValueChange={(value) => actions.setColorScheme(value as DesktopPreviewColorScheme)}

@@ -126,7 +126,7 @@ it("pins from an open selector without selecting or jumping rows, then reorders 
       .map((element) => element.textContent?.trim());
 
   await expect.poll(optionLabels).toEqual(["VPS", "This machine", "Studio"]);
-  expect(document.querySelectorAll('[data-slot="select-separator"]')).toHaveLength(1);
+  expect(document.querySelectorAll('[data-slot="combobox-separator"]')).toHaveLength(1);
 
   const pinStudio = document.querySelector<HTMLButtonElement>('button[title^="Pin Studio"]');
   expect(pinStudio).not.toBeNull();
@@ -140,11 +140,11 @@ it("pins from an open selector without selecting or jumping rows, then reorders 
   await trigger.click();
 
   await expect.poll(optionLabels).toEqual(["Studio", "VPS", "This machine"]);
-  expect(document.querySelectorAll('[data-slot="select-separator"]')).toHaveLength(1);
+  expect(document.querySelectorAll('[data-slot="combobox-separator"]')).toHaveLength(1);
 
-  // Keyboard users can toggle pin on the highlighted row using the thread.pin shortcut.
-  // Base UI focuses the highlighted row a moment after opening; keys sent before that only move focus.
-  await expect.element(page.getByRole("option", { name: "This machine" })).toHaveFocus();
+  // Opening focuses the quick-search input while arrow keys and thread.pin still operate on the highlighted host.
+  const search = page.getByPlaceholder("Search hosts...");
+  await expect.element(search).toHaveFocus();
   await expect
     .element(page.getByRole("option", { name: "This machine" }))
     .toHaveAttribute("data-highlighted", "");
@@ -158,4 +158,40 @@ it("pins from an open selector without selecting or jumping rows, then reorders 
   await userEvent.keyboard("{Escape}");
   await trigger.click();
   await expect.poll(optionLabels).toEqual(["Studio", "This machine", "VPS"]);
+});
+
+it("filters hosts via quick search and selects the highlighted match on Enter", async () => {
+  mocks.setPinnedSpy.mockReset();
+  const onEnvironmentChange = vi.fn();
+
+  await using screen = await render(
+    <SelectorHarness onEnvironmentChange={onEnvironmentChange} />,
+    // Router is not used by the standalone selector control.
+    { router: false },
+  );
+
+  const trigger = screen.getByRole("combobox", { name: "Run on" });
+  await trigger.click();
+
+  const search = page.getByPlaceholder("Search hosts...");
+  await expect.element(search).toHaveFocus();
+
+  await userEvent.type(search, "stu");
+  await expect
+    .poll(() =>
+      page
+        .getByRole("option")
+        .elements()
+        .map((element) => element.textContent?.trim()),
+    )
+    .toEqual(["Studio"]);
+
+  await userEvent.keyboard("{Enter}");
+  expect(onEnvironmentChange).toHaveBeenCalledWith(STUDIO);
+
+  // Reopening clears the previous query and shows an empty state when nothing matches.
+  await trigger.click();
+  await expect.element(search).toHaveValue("");
+  await userEvent.type(search, "nonexistent-host");
+  await expect.element(page.getByText("No hosts found.")).toBeVisible();
 });

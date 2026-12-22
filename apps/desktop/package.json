@@ -1,6 +1,6 @@
 {
   "name": "@t3tools/desktop",
-  "version": "0.1.16-turing.47",
+  "version": "0.1.16-turing.48",
   "private": true,
   "type": "module",
   "main": "dist-electron/boot.cjs",

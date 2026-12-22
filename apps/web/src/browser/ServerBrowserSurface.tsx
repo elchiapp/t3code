@@ -46,6 +46,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/i18n/messages";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
@@ -193,6 +194,22 @@ function offerDownload(download: PreviewStreamDownload) {
   });
 }
 
+function isInsideControlBoundary(surface: HTMLElement, target: EventTarget | null): boolean {
+  if (!target || typeof target !== "object" || !("nodeType" in target)) return false;
+  const node = target as Node;
+  const boundary =
+    surface.closest<HTMLElement>("[data-preview-view], [data-preview-mini-player]") ?? surface;
+  if (boundary.contains(node)) return true;
+  const element = node instanceof Element ? node : node.parentElement;
+  if (element?.closest("[data-preview-control-popup]") !== null) return true;
+  const resizeHandle = element?.closest<HTMLElement>("[data-right-panel-resize-handle]");
+  if (resizeHandle) {
+    const panel = surface.closest<HTMLElement>("[data-preview-panel-mode]");
+    if (panel?.contains(resizeHandle)) return true;
+  }
+  return false;
+}
+
 export function ServerBrowserSurface(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: string;
@@ -227,6 +244,8 @@ export function ServerBrowserSurface(props: {
   } = props;
   const gt = useGT();
   const resolve = useMessages();
+  const view = useOwnerWindow();
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const keySentRef = useRef(false);
@@ -235,6 +254,7 @@ export function ServerBrowserSurface(props: {
   const sizeRef = useRef<{ width: number; height: number } | null>(null);
   const hasFrameRef = useRef(false);
   const controlRef = useRef<PreviewStreamControl | null>(null);
+  const releaseRequestedGenerationRef = useRef<number | null>(null);
   // Persists across reconnects so an open dialog keeps its draft only for the same instance.
   const dialogIdentityRef = useRef<DialogIdentity | null>(null);
   const [control, setControl] = useState<PreviewStreamControl | null>(null);
@@ -381,6 +401,16 @@ export function ServerBrowserSurface(props: {
     }
     releaseHeldKeys();
   };
+
+  const releaseControl = () => {
+    const current = controlRef.current;
+    if (current?.controller !== "you") return;
+    if (releaseRequestedGenerationRef.current === current.generation) return;
+    releaseRequestedGenerationRef.current = current.generation;
+    releaseHeldInput();
+    send({ type: "releaseControl" });
+  };
+  const onReleaseControl = useEffectEvent(releaseControl);
 
   const scheduleFlush = () => {
     if (inputFrameRef.current === null) inputFrameRef.current = requestAnimationFrame(flushInput);
@@ -598,11 +628,15 @@ export function ServerBrowserSurface(props: {
             setPassword("");
           }
           if (next.controller !== "you") {
+            releaseRequestedGenerationRef.current = null;
             setSelectMenu(null);
             clearInput();
           } else if (previous?.controller !== "you") {
+            releaseRequestedGenerationRef.current = null;
             const size = sizeRef.current;
             if (followSize && size) client.send({ type: "resize", ...size });
+          } else if (previous.generation !== next.generation) {
+            releaseRequestedGenerationRef.current = null;
           }
         },
         onConnectedChange: (connected) => {
@@ -613,6 +647,7 @@ export function ServerBrowserSurface(props: {
           }
           syncNoFrameTimer(true);
           setFileChooser(null);
+          releaseRequestedGenerationRef.current = null;
           controlRef.current = null;
           setControl(null);
           controlChanged(null);
@@ -642,6 +677,7 @@ export function ServerBrowserSurface(props: {
       if (refreshTimer !== null) clearTimeout(refreshTimer);
       client.stop();
       if (clientRef.current === client) clientRef.current = null;
+      releaseRequestedGenerationRef.current = null;
       controlRef.current = null;
       setControl(null);
       controlChanged(null);
@@ -691,6 +727,45 @@ export function ServerBrowserSurface(props: {
     canvas.addEventListener("wheel", onWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", onWheel);
   }, [pagePoint, queueWheel]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- returns browser control to the agent when the user clicks or moves focus outside the browser
+  useEffect(() => {
+    if (!visible || control?.controller !== "you") return;
+    const doc = surfaceRef.current?.ownerDocument ?? view.document;
+    let disposed = false;
+    const handleOutsidePointerDown = (event: globalThis.PointerEvent) => {
+      const surface = surfaceRef.current;
+      if (!surface || isInsideControlBoundary(surface, event.target)) return;
+      onReleaseControl();
+    };
+    const handleFocusIn = (event: FocusEvent) => {
+      const surface = surfaceRef.current;
+      if (!surface || isInsideControlBoundary(surface, event.target)) return;
+      // Defer past synchronous clipboard fallback focus swaps (writeTextWithExecCommand).
+      queueMicrotask(() => {
+        if (disposed) return;
+        const currentSurface = surfaceRef.current;
+        const active = doc.activeElement;
+        if (
+          !currentSurface ||
+          !active ||
+          active === doc.body ||
+          active === doc.documentElement ||
+          isInsideControlBoundary(currentSurface, active)
+        ) {
+          return;
+        }
+        onReleaseControl();
+      });
+    };
+    doc.addEventListener("pointerdown", handleOutsidePointerDown, true);
+    doc.addEventListener("focusin", handleFocusIn);
+    return () => {
+      disposed = true;
+      doc.removeEventListener("pointerdown", handleOutsidePointerDown, true);
+      doc.removeEventListener("focusin", handleFocusIn);
+    };
+  }, [control?.controller, view, visible]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the pending input animation frame when the component unmounts
   useEffect(
@@ -887,7 +962,10 @@ export function ServerBrowserSurface(props: {
     if (event.key === "Escape" && event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
-      if (action === "down") event.currentTarget.blur();
+      if (action === "down") {
+        event.currentTarget.blur();
+        releaseControl();
+      }
       return;
     }
     const shortcut = event.ctrlKey || event.metaKey;
@@ -956,20 +1034,62 @@ export function ServerBrowserSurface(props: {
     resetInput(textarea);
   };
 
+  const controllerKind = control?.canOperate
+    ? control.controller
+    : control === null
+      ? "connecting"
+      : "read-only";
+
   return (
     <div
+      ref={surfaceRef}
       className={cn("relative flex flex-col overflow-hidden", className)}
       data-server-browser-surface={tabId}
       onMouseUp={handleMouseUp}
     >
       <div
+        data-preview-control-bar={controllerKind}
         className={cn(
-          "visible relative z-20 flex shrink-0 items-center justify-between gap-2 border-border bg-background px-2 py-1",
+          "visible relative z-20 flex shrink-0 items-center justify-between gap-2 px-3 py-1.5 transition-colors duration-200",
           controlPosition === "bottom" ? "order-last border-t" : "border-b",
+          controllerKind === "agent"
+            ? "border-primary/25 bg-primary/[0.06] dark:border-primary/30 dark:bg-primary/[0.10]"
+            : controllerKind === "you"
+              ? "border-success/25 bg-success/[0.08] dark:border-success/30 dark:bg-success/[0.10]"
+              : controllerKind === "another-viewer"
+                ? "border-warning/25 bg-warning-surface"
+                : "border-border bg-background",
         )}
       >
-        <span role="status" className="text-xs text-muted-foreground">
-          {previewStreamControlLabel(control, resolve)}
+        <span
+          role="status"
+          className={cn(
+            "inline-flex min-w-0 items-center gap-1.5 text-xs",
+            controllerKind === "agent"
+              ? "font-medium text-primary"
+              : controllerKind === "you"
+                ? "font-medium text-success-foreground"
+                : controllerKind === "another-viewer"
+                  ? "font-medium text-warning-foreground"
+                  : "text-muted-foreground",
+          )}
+        >
+          {controllerKind === "agent" ||
+          controllerKind === "you" ||
+          controllerKind === "another-viewer" ? (
+            <span
+              aria-hidden="true"
+              className={cn(
+                "size-1.5 shrink-0 rounded-full",
+                controllerKind === "agent"
+                  ? "bg-primary motion-safe:animate-status-pulse"
+                  : controllerKind === "you"
+                    ? "bg-success"
+                    : "bg-warning",
+              )}
+            />
+          ) : null}
+          <span className="truncate">{previewStreamControlLabel(control, resolve)}</span>
         </span>
         {control?.canOperate ? (
           <Button
@@ -977,7 +1097,7 @@ export function ServerBrowserSurface(props: {
             size="xs"
             disabled={control.controller === "another-viewer"}
             onClick={() =>
-              send({ type: control.controller === "you" ? "releaseControl" : "takeControl" })
+              control.controller === "you" ? releaseControl() : send({ type: "takeControl" })
             }
           >
             {control.controller === "you" ? <T>Release control</T> : <T>Take control</T>}
@@ -1047,6 +1167,7 @@ export function ServerBrowserSurface(props: {
               sideOffset={0}
               finalFocus={inputRef}
               aria-label={gt`Page select options`}
+              data-preview-control-popup=""
             >
               <MenuRadioGroup
                 value={selectMenu.selectedIndex}

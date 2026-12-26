@@ -170,3 +170,91 @@ it("reloads an open review automatically when a paired approval lands via versio
     unregister();
   }
 });
+
+it("offers a single Approve update button that approves locally and syncs to all paired devices, online or offline", async () => {
+  const sharedCalls: Array<{ reviewId: string; targets: readonly string[] }> = [];
+  let approved = false;
+  const peers = [
+    { label: "MacBook Air" as const, id: "air111111111", code: "", ready: true },
+    { label: "iPhone" as const, id: "ios222222222", code: "", ready: false },
+  ];
+  const unregister = registerDeviceVersionOperations({
+    review: async () => [
+      {
+        ...review(approved ? "tinfoil-2" : "tinfoil-1", "inference-release"),
+        approvalState: approved ? "approved" : "required",
+      },
+    ],
+    decide: async () => "cancelled",
+    deviceSharing: async (command) => {
+      if (command.action === "share") {
+        sharedCalls.push({ reviewId: command.reviewId, targets: command.targets });
+        approved = true;
+      }
+      return { pairing: false, online: true, peers, offers: [] };
+    },
+  });
+  try {
+    await using screen = await render(
+      <AttestationVersionReview
+        origin={origin}
+        onChanged={() => {}}
+        components={["inference-release"]}
+        needsApproval
+      />,
+    );
+    await expect.element(screen.getByText(/Also syncs to:/)).toBeVisible();
+    await expect.element(screen.getByText(/MacBook Air · air111, iPhone · ios222/)).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Approve on paired devices" }))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByRole("button", { name: "Approve here" }))
+      .not.toBeInTheDocument();
+
+    await screen.getByRole("button", { name: "Approve update" }).click();
+
+    await expect
+      .poll(() => sharedCalls)
+      .toEqual([{ reviewId: "tinfoil-1", targets: ["air111111111", "ios222222222"] }]);
+    await expect
+      .element(screen.getByText("Approved here and syncing to your paired devices."))
+      .toBeVisible();
+  } finally {
+    unregister();
+  }
+});
+
+it("shows Cancelled cleanly when authentication is cancelled on paired approval", async () => {
+  const unregister = registerDeviceVersionOperations({
+    review: async () => [review("tinfoil-1", "inference-release")],
+    decide: async () => "cancelled",
+    deviceSharing: async (command) => {
+      if (command.action === "share") {
+        throw new Error("Device authentication did not confirm this request.");
+      }
+      return {
+        pairing: false,
+        online: true,
+        peers: [{ label: "MacBook Air", id: "air111111111", code: "", ready: false }],
+        offers: [],
+      };
+    },
+  });
+  try {
+    await using screen = await render(
+      <AttestationVersionReview
+        origin={origin}
+        onChanged={() => {}}
+        components={["inference-release"]}
+        needsApproval
+      />,
+    );
+    await expect.element(screen.getByText(/MacBook Air · air111/)).toBeVisible();
+    await screen.getByRole("button", { name: "Approve update" }).click();
+    await expect.element(screen.getByText("Cancelled.")).toBeVisible();
+    await expect.element(screen.getByText("Error details")).not.toBeInTheDocument();
+  } finally {
+    unregister();
+  }
+});

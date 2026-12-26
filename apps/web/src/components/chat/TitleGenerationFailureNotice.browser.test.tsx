@@ -49,7 +49,7 @@ it("points at the machine that runs the gate when this client cannot review it",
     .not.toBeInTheDocument();
 });
 
-it("offers inline paired-device approval on a remote thread when a paired device is ready", async () => {
+it("offers inline paired-device approval on a remote thread when paired devices exist", async () => {
   const unregister = registerDeviceVersionOperations({
     review: async () => [
       {
@@ -76,8 +76,8 @@ it("offers inline paired-device approval on a remote thread when a paired device
     decide: async () => "cancelled",
     deviceSharing: async () => ({
       pairing: false,
-      online: true,
-      peers: [{ label: "MacBook Pro", id: "abcdef123456", code: "", ready: true }],
+      online: false,
+      peers: [{ label: "MacBook Pro", id: "abcdef123456", code: "", ready: false }],
       offers: [],
     }),
   });
@@ -95,24 +95,26 @@ it("offers inline paired-device approval on a remote thread when a paired device
     await screen.getByRole("button", { name: "Title blocked by attestation" }).click();
     await expect.element(page.getByText("Review the pending attestation update")).toBeVisible();
     await expect
-      .element(page.getByText(/Approve on paired devices here.*Marco's MacBook Pro/))
+      .element(
+        page.getByText(
+          /Approve the update here to sync it to your paired devices.*Marco's MacBook Pro/,
+        ),
+      )
       .toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "Approve on paired devices" }))
-      .toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Approve update" })).toBeVisible();
   } finally {
     unregister();
   }
 });
 
-it("keeps pointing at the remote machine when paired devices are offline", async () => {
+it("keeps pointing at the remote machine when no paired devices are configured", async () => {
   const unregister = registerDeviceVersionOperations({
     review: async () => [],
     decide: async () => "cancelled",
     deviceSharing: async () => ({
       pairing: false,
       online: false,
-      peers: [{ label: "MacBook Pro", id: "abcdef123456", code: "", ready: false }],
+      peers: [],
       offers: [],
     }),
   });

@@ -211,7 +211,7 @@ export function AttestationSettings() {
                           peer.ready ? "bg-success" : "bg-muted-foreground/60",
                         )}
                       />
-                      {peer.ready ? <T>Ready</T> : <T>Waiting for device</T>}
+                      {peer.ready ? <T>Ready</T> : <T>Syncs when online</T>}
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">

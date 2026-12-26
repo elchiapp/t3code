@@ -163,19 +163,25 @@ Compare all eight groups on the two screens. Stop if they differ. Confirm
 **Codes match · Trust device** and authenticate on each device. Pair each
 additional device directly. Pairing for server access does not confer this trust.
 
-Select **Approve here** for a local decision, or check the recipients listed
-under **Approve on paired devices** and authenticate once for those devices
-and this one. Only ready devices are included. Each recipient must verify the
-exact release against its own current evidence. Confirm the result on its shield.
-If delivery expires after five minutes, expand the saved version and try again.
-Local revocations take priority. **Unpair here** stops acceptance on this device.
-Unpair on each side to disconnect in both directions. Saved decisions remain.
+Select **Approve update** once on any paired device. When devices are paired,
+that single confirmation approves the release locally and signs one approval for
+all paired devices—online or offline. Online peers verify and apply it
+immediately; offline peers receive the cached signed envelope automatically when
+they reconnect (valid for up to 30 days). Each recipient independently verifies
+the exact release against its own fresh evidence and records the signed approval
+as one-use so old tickets cannot be replayed or roll back newer decisions.
+Local revocations take priority and immediately clear that device's outgoing
+approval. **Unpair here** stops acceptance on this device and clears outgoing
+tickets; unpair on each side to disconnect in both directions. Saved decisions
+remain.
 
 Only authenticated clients with operation access can exchange public pairing
 material, challenges and signed decisions on the T3 connection. The server
-keeps short-lived frames in memory and has no signing or approval authority.
-Each device pins the peer key after code comparison, checks a signed enrollment,
-and consumes a local single-use challenge for each approved component.
+relays live presence frames in memory and keeps a bounded store-and-forward
+cache of public client-signed approval envelopes so offline paired devices can
+catch up; the server has no signing or approval authority. Each device pins the
+peer key after code comparison, checks a signed enrollment, and enforces
+one-use consumption and independent local verification for every approved build.
 No separate application or cloud storage account is required.
 
 macOS uses device-owner authentication, Windows uses Windows Hello, and mobile

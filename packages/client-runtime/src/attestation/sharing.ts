@@ -24,6 +24,8 @@ export interface DeviceKeys {
   readonly verify: (key: string, text: string, signature: string) => Promise<boolean>;
   readonly load: () => Promise<string | null>;
   readonly save: (data: string) => Promise<void>;
+  readonly loadState?: (slot: string) => Promise<string | null>;
+  readonly saveState?: (slot: string, data: string | null) => Promise<void>;
 }
 export interface SharingOperations {
   readonly policy: () => Promise<SharingPolicy>;
@@ -36,10 +38,11 @@ export interface SharingOperations {
   readonly now: () => number;
 }
 type Contact = { key: string; label: ApprovalLabel; id: string };
-type Trusted = Contact & { proof: string };
+type Trusted = Contact & { proof: string; pairedAt?: number };
 type Nonces = Record<Review["component"], string>;
 type Request = { to: string; nonce: Nonces; proof: string };
 type Ticket = { body: string; signature: string };
+type StoredTicket = Ticket & { issued: number; component: Review["component"] };
 type Frame = {
   scope: string;
   key: string;
@@ -50,13 +53,20 @@ type Frame = {
 };
 type Remote = { device: Contact; seen: number; nonce: Nonces | null };
 const labels = new Set(["MacBook Pro", "MacBook Air", "Mac", "iPhone", "iPad", "Android", "Linux"]);
+const components: readonly Review["component"][] = ["vm-firmware", "inference-release"];
 const lifetime = 300_000;
+const ticketLifetime = 30 * 24 * 60 * 60 * 1000;
+const skewTolerance = 60_000;
+const mismatchCooldown = 60_000;
 const maxPeers = 6;
+const maxConsumed = 16;
 const prefix = "T3 paired approvals v2";
 const validKey = (key: unknown): key is string =>
   typeof key === "string" && /^B[A-Za-z0-9+/]{86}=$/.test(key);
 const validSignature = (sig: unknown): sig is string =>
   typeof sig === "string" && /^[A-Za-z0-9+/]{80,100}={0,2}$/.test(sig);
+const validComponent = (value: unknown): value is Review["component"] =>
+  value === "vm-firmware" || value === "inference-release";
 function requireThat(value: unknown, reason: string): asserts value {
   if (!value) throw new Error(reason);
 }
@@ -67,6 +77,15 @@ const trustText = (scope: string, local: string, other: string) =>
 const build = (v: Review) => [v.component, v.targetOrigin, v.binding, v.version, v.fingerprint];
 const sameScope = (a: Decision, b: Review) =>
   a.component === b.component && a.targetOrigin === b.targetOrigin && a.binding === b.binding;
+const sameBuild = (
+  a: Pick<Decision, "component" | "targetOrigin" | "binding" | "version" | "fingerprint">,
+  fields: readonly unknown[],
+) =>
+  a.component === fields[0] &&
+  a.targetOrigin === fields[1] &&
+  a.binding === fields[2] &&
+  a.version === fields[3] &&
+  a.fingerprint === fields[4];
 function eligible(v: Review, p: SharingPolicy, now: number) {
   requireThat(
     v.origin === p.origin &&
@@ -139,18 +158,144 @@ export function createDeviceSharing(ops: SharingOperations) {
   let searchingUntil = 0;
   let connectedUntil = 0;
   let previousScope = "";
+  let stateLoadedFor = "";
   let currentKey = "";
   let closed = false;
   const remotes = new Map<string, Remote>();
   const challenges = new Map<string, { nonce: string; until: number; prior: string }>();
-  let outgoing: Array<Ticket & { issued: number }> = [];
+  const outgoing = new Map<Review["component"], StoredTicket>();
+  const mismatchUntil = new Map<string, number>();
+  let consumed: string[] = [];
   const reset = () => {
     remotes.clear();
     challenges.clear();
-    outgoing = [];
+    outgoing.clear();
+    mismatchUntil.clear();
+    consumed = [];
+    stateLoadedFor = "";
     connectedUntil = 0;
     searchingUntil = 0;
   };
+  function recordMismatch(ticketId: string, until: number) {
+    if (mismatchUntil.size >= 32 && !mismatchUntil.has(ticketId)) {
+      const oldest = mismatchUntil.keys().next().value;
+      if (oldest !== undefined) mismatchUntil.delete(oldest);
+    }
+    mismatchUntil.set(ticketId, until);
+  }
+  async function persistConsumed(scope: string) {
+    if (!keys.saveState) return;
+    ensureActive();
+    await keys.saveState("consumed", JSON.stringify({ scope, ids: consumed.slice(-maxConsumed) }));
+  }
+  async function persistOutgoing(scope: string, component: Review["component"]) {
+    if (!keys.saveState) return;
+    ensureActive();
+    const ticket = outgoing.get(component);
+    await keys.saveState(
+      "out-" + component,
+      ticket
+        ? JSON.stringify({
+            scope,
+            body: ticket.body,
+            signature: ticket.signature,
+            issued: ticket.issued,
+          })
+        : null,
+    );
+  }
+  async function clearAllOutgoing(scope: string) {
+    outgoing.clear();
+    for (const component of components) await persistOutgoing(scope, component);
+  }
+  async function hydrateState(scope: string, meId: string, key: string) {
+    if (stateLoadedFor === scope) return;
+    stateLoadedFor = scope;
+    if (!keys.loadState) return;
+    try {
+      const rawConsumed = await keys.loadState("consumed");
+      if (rawConsumed) {
+        const parsed = JSON.parse(rawConsumed) as { scope?: unknown; ids?: unknown };
+        if (
+          parsed.scope === scope &&
+          Array.isArray(parsed.ids) &&
+          parsed.ids.every((id) => typeof id === "string" && /^[0-9a-f]{32}$/.test(id))
+        ) {
+          consumed = parsed.ids.slice(-maxConsumed);
+        }
+      }
+    } catch {
+      consumed = [];
+    }
+    for (const component of components) {
+      try {
+        const raw = await keys.loadState("out-" + component);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw) as {
+          scope?: unknown;
+          body?: unknown;
+          signature?: unknown;
+          issued?: unknown;
+        };
+        if (
+          parsed.scope !== scope ||
+          typeof parsed.body !== "string" ||
+          parsed.body.length > 2048 ||
+          !validSignature(parsed.signature) ||
+          !Number.isSafeInteger(parsed.issued) ||
+          (parsed.issued as number) <= now() - ticketLifetime ||
+          (parsed.issued as number) > now() + skewTolerance
+        ) {
+          await keys.saveState?.("out-" + component, null);
+          continue;
+        }
+        const parts = JSON.parse(parsed.body) as unknown;
+        if (
+          !Array.isArray(parts) ||
+          parts.length !== 7 ||
+          parts[0] !== prefix ||
+          parts[1] !== "approve" ||
+          parts[2] !== scope ||
+          parts[3] !== meId ||
+          parts[5] !== parsed.issued ||
+          !Array.isArray(parts[6]) ||
+          parts[6][0] !== component ||
+          !(await keys.verify(key, parsed.body, parsed.signature))
+        ) {
+          await keys.saveState?.("out-" + component, null);
+          continue;
+        }
+        outgoing.set(component, {
+          component,
+          body: parsed.body,
+          signature: parsed.signature,
+          issued: parsed.issued as number,
+        });
+      } catch {
+        await keys.saveState?.("out-" + component, null);
+      }
+    }
+  }
+  async function pruneOutgoing(scope: string, records: ReadonlyArray<Decision>) {
+    for (const [component, ticket] of Array.from(outgoing.entries())) {
+      let keep = ticket.issued > now() - ticketLifetime && ticket.issued <= now() + skewTolerance;
+      if (keep) {
+        try {
+          const parts = JSON.parse(ticket.body) as unknown;
+          const fields = Array.isArray(parts) ? parts[6] : null;
+          keep =
+            Array.isArray(fields) &&
+            records.some((d) => d.action === "approve" && sameBuild(d, fields));
+        } catch {
+          keep = false;
+        }
+      }
+      if (!keep) {
+        outgoing.delete(component);
+        await persistOutgoing(scope, component);
+      }
+    }
+  }
   async function identify(key: string, label: ApprovalLabel): Promise<Contact> {
     requireThat(validKey(key) && labels.has(label), "Invalid device identity.");
     return { key, label, id: await keys.hash(JSON.stringify([prefix, label, key])) };
@@ -248,16 +393,19 @@ export function createDeviceSharing(ops: SharingOperations) {
         requireThat(
           identity.id === peer.id &&
             peer.key !== key &&
+            (peer.pairedAt === undefined ||
+              (Number.isSafeInteger(peer.pairedAt) && peer.pairedAt >= 0)) &&
             (await keys.verify(key, trustText(scope, me.id, peer.id), peer.proof)),
           "Invalid device enrollment.",
         );
       }
+      await hydrateState(scope, me.id, key);
       const persist = async () => {
         ensureActive();
         await keys.save(JSON.stringify({ scope, local: me.id, peers }));
       };
       for (const [id, r] of remotes) if (r.seen + 45_000 <= now()) remotes.delete(id);
-      outgoing = outgoing.filter((t) => t.issued > now() - lifetime);
+      for (const [id, until] of mismatchUntil) if (until <= now()) mismatchUntil.delete(id);
       if (command.action === "unpair") {
         requireThat(
           peers.some((d) => d.id === command.id),
@@ -268,9 +416,9 @@ export function createDeviceSharing(ops: SharingOperations) {
           1,
         );
         await persist();
-        for (const c of ["vm-firmware", "inference-release"]) challenges.delete(command.id + c);
+        for (const c of components) challenges.delete(command.id + c);
         remotes.delete(command.id);
-        outgoing = [];
+        await clearAllOutgoing(scope);
       }
       if (command.action === "trust") {
         const offer = remotes.get(command.id);
@@ -291,7 +439,7 @@ export function createDeviceSharing(ops: SharingOperations) {
           pairing() && (await keys.verify(key, text, proof)),
           "Device authentication failed.",
         );
-        peers.push({ ...offer.device, proof });
+        peers.push({ ...offer.device, proof, pairedAt: now() });
         await persist();
         // Keep advertising briefly so the other owner can finish the comparison.
       }
@@ -299,14 +447,18 @@ export function createDeviceSharing(ops: SharingOperations) {
         const selected = ops.take(command.reviewId);
         eligible(selected, p, now());
         const prior = priorFor(await ops.read(), selected.component);
-        const ready = peers.filter((d) => remotes.get(d.id)?.nonce);
         requireThat(
-          ready.length > 0 &&
-            JSON.stringify(ready.map((d) => d.id).sort()) ===
+          peers.length > 0 &&
+            JSON.stringify(peers.map((d) => d.id).sort()) ===
               JSON.stringify([...command.targets].sort()),
           "The device list changed. Review it again.",
         );
-        const targets = ready.map((d) => [d.id, remotes.get(d.id)!.nonce![selected.component]]);
+        // Online peers receive their live challenge nonce (compatible with older clients);
+        // offline peers are still included so they can verify and apply once they reconnect.
+        const targets = peers.map((d) => [
+          d.id,
+          remotes.get(d.id)?.nonce?.[selected.component] ?? "",
+        ]);
         const first = await fresh(p, selected.component);
         requireThat(sameReviewedVersion(first, selected), "The reviewed version changed.");
         const issued = now();
@@ -327,7 +479,7 @@ export function createDeviceSharing(ops: SharingOperations) {
           " (" +
           first.fingerprint.slice(0, 12) +
           ") here and on " +
-          ready.map((d) => d.label + " " + d.id.slice(0, 6)).join(", ");
+          peers.map((d) => d.label + " " + d.id.slice(0, 6)).join(", ");
         const signature = await keys.sign(body, reason);
         requireThat(await keys.verify(key, body, signature), "Invalid approval signature.");
         const final = await fresh(p, first.component);
@@ -338,7 +490,8 @@ export function createDeviceSharing(ops: SharingOperations) {
           "Review expired or changed.",
         );
         await saveDecision(final, p, prior);
-        outgoing = [...outgoing.slice(-1), { body, signature, issued }];
+        outgoing.set(final.component, { component: final.component, body, signature, issued });
+        await persistOutgoing(scope, final.component);
       }
 
       if (command.action === "exchange") {
@@ -356,7 +509,10 @@ export function createDeviceSharing(ops: SharingOperations) {
               ? req.nonce
               : null;
           if (!known && remotes.size >= 16 && !remotes.has(remote.id)) continue;
-          remotes.set(remote.id, { device: remote, nonce, seen: now() });
+          // Do not let a ticket-only store-and-forward frame clobber an active peer's live nonce.
+          if (nonce || f.discover || !remotes.has(remote.id)) {
+            remotes.set(remote.id, { device: remote, nonce, seen: now() });
+          }
           if (!known) continue;
           for (const t of f.tickets) {
             let parts: unknown;
@@ -367,35 +523,81 @@ export function createDeviceSharing(ops: SharingOperations) {
             }
             if (!Array.isArray(parts) || parts.length !== 7) continue;
             const [name, verb, room, sender, targets, issued, fields] = parts;
-            if (!Array.isArray(fields) || !["inference-release", "vm-firmware"].includes(fields[0]))
+            if (!Array.isArray(fields) || fields.length !== 5 || !validComponent(fields[0]))
               continue;
-            const challenge = challenges.get(known.id + fields[0]);
-            if (!challenge || challenge.until <= now()) continue;
+            const component = fields[0];
             if (
               name !== prefix ||
               verb !== "approve" ||
               room !== scope ||
               sender !== known.id ||
               !Array.isArray(targets) ||
-              !targets.some(
-                (r) => Array.isArray(r) && r[0] === me.id && r[1] === challenge.nonce,
-              ) ||
+              !targets.some((r) => Array.isArray(r) && r[0] === me.id) ||
               !Number.isSafeInteger(issued) ||
-              issued <= now() - lifetime ||
-              issued > now() + 30000 ||
-              !Array.isArray(fields) ||
-              !(await keys.verify(known.key, t.body, t.signature))
+              issued <= now() - ticketLifetime ||
+              issued > now() + skewTolerance
             )
               continue;
-            const reviewed = await fresh(p, fields[0]);
-            requireThat(
-              JSON.stringify(build(reviewed)) === JSON.stringify(fields) &&
-                issued > now() - lifetime &&
-                challenge.until > now(),
-              "Remote release does not match local verification.",
+            const challenge = challenges.get(known.id + component);
+            const liveMatch = Boolean(
+              challenge &&
+              challenge.until > now() &&
+              targets.some((r) => Array.isArray(r) && r[0] === me.id && r[1] === challenge.nonce),
             );
-            challenges.delete(known.id + fields[0]);
-            await saveDecision(reviewed, p, challenge.prior);
+            const ticketId = (await keys.hash(t.body)).slice(0, 32);
+            if (!liveMatch) {
+              if (issued < (known.pairedAt ?? 0) - skewTolerance) continue;
+              if (consumed.includes(ticketId)) continue;
+              if ((mismatchUntil.get(ticketId) ?? 0) > now()) continue;
+            }
+            const currentRecords = await ops.read();
+            const existing = currentRecords.find(
+              (d) =>
+                d.component === component &&
+                d.targetOrigin === fields[1] &&
+                d.binding === fields[2],
+            );
+            if (existing?.action === "revoke") continue;
+            if (existing && existing.action === "approve" && sameBuild(existing, fields)) {
+              if (!consumed.includes(ticketId)) {
+                consumed = [...consumed.slice(-(maxConsumed - 1)), ticketId];
+                await persistConsumed(scope);
+              }
+              if (liveMatch) challenges.delete(known.id + component);
+              continue;
+            }
+            if (!liveMatch && existing && existing.decidedAt > issued + skewTolerance) continue;
+            if (!(await keys.verify(known.key, t.body, t.signature))) continue;
+            let reviewed: Review;
+            try {
+              reviewed = await fresh(p, component);
+            } catch {
+              recordMismatch(ticketId, now() + mismatchCooldown);
+              continue;
+            }
+            if (
+              JSON.stringify(build(reviewed)) !== JSON.stringify(fields) ||
+              issued <= now() - ticketLifetime ||
+              (liveMatch && challenge!.until <= now())
+            ) {
+              recordMismatch(ticketId, now() + mismatchCooldown);
+              continue;
+            }
+            challenges.delete(known.id + component);
+            if (!consumed.includes(ticketId)) {
+              consumed = [...consumed.slice(-(maxConsumed - 1)), ticketId];
+              await persistConsumed(scope);
+            }
+            try {
+              await saveDecision(
+                reviewed,
+                p,
+                liveMatch ? challenge!.prior : priorFor(currentRecords, component),
+              );
+              mismatchUntil.delete(ticketId);
+            } catch {
+              recordMismatch(ticketId, now() + mismatchCooldown);
+            }
           }
         }
       }
@@ -423,6 +625,7 @@ export function createDeviceSharing(ops: SharingOperations) {
       };
       if (command.action !== "exchange" || (!pairing() && !peers.length)) return state;
       const records = await ops.read();
+      await pruneOutgoing(scope, records);
       function requestFor(id: string, component: Review["component"]) {
         const prior = priorFor(records, component);
         const index = id + component;
@@ -447,7 +650,7 @@ export function createDeviceSharing(ops: SharingOperations) {
         label: keys.label,
         discover: pairing(),
         requests,
-        tickets: outgoing.map(({ body, signature }) => ({ body, signature })),
+        tickets: Array.from(outgoing.values()).map(({ body, signature }) => ({ body, signature })),
       };
       if (command.frames.length) connectedUntil = now() + 45000;
       return { ...state, outgoing: JSON.stringify(frame) };

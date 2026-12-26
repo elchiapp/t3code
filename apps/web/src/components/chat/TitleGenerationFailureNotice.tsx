@@ -51,7 +51,7 @@ export function TitleGenerationFailureNotice({
 }) {
   const attestationCopy = useAttestationCopy();
   const [open, setOpen] = useState(false);
-  const [hasReadyPeer, setHasReadyPeer] = useState(false);
+  const [hasPairedPeer, setHasPairedPeer] = useState(false);
   const sharing = useSyncExternalStore(
     subscribeDeviceVersionOperations,
     deviceSharing,
@@ -62,7 +62,7 @@ export function TitleGenerationFailureNotice({
   const isLocal = Boolean(attestation && localAttestationOrigin(attestation.origin));
   const remoteReviewTarget = blocked && !isLocal ? attestation?.vmOrigin : undefined;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Checks whether a paired device is online so remote blocked titles can be approved via paired-device sharing.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Checks whether paired devices are configured so remote blocked titles can be approved once here and synced automatically.
   useEffect(() => {
     if (!open || !remoteReviewTarget || !sharing) return;
     let active = true;
@@ -71,10 +71,10 @@ export function TitleGenerationFailureNotice({
       try {
         const status = await sharing({ action: "status" });
         if (!active) return;
-        setHasReadyPeer(status.peers.some((peer) => peer.ready));
+        setHasPairedPeer(status.peers.length > 0);
         if (status.peers.length > 0) timer = setTimeout(() => void check(), 2500);
       } catch {
-        if (active) setHasReadyPeer(false);
+        if (active) setHasPairedPeer(false);
       }
     };
     void check();
@@ -86,8 +86,8 @@ export function TitleGenerationFailureNotice({
 
   // The gate that refused the request runs next to the server. A client on the same
   // machine can always review its pending update; a remote client can also review inline
-  // when paired-device sharing has a ready peer to deliver the signed approval to.
-  const canReviewViaPairing = Boolean(remoteReviewTarget && sharing && hasReadyPeer);
+  // when paired devices are configured so one approval syncs automatically.
+  const canReviewViaPairing = Boolean(remoteReviewTarget && sharing && hasPairedPeer);
   const reviewOrigin =
     blocked && attestation && (isLocal || canReviewViaPairing) ? attestation.vmOrigin : undefined;
   return (
@@ -95,7 +95,7 @@ export function TitleGenerationFailureNotice({
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) setHasReadyPeer(false);
+        if (!next) setHasPairedPeer(false);
       }}
     >
       <PopoverTrigger
@@ -149,8 +149,9 @@ export function TitleGenerationFailureNotice({
                   ) : (
                     <>
                       <T>
-                        Retrying succeeds only after the attestation check passes. Approve on paired
-                        devices here, or review the update in T3 Attested on
+                        Retrying succeeds only after the attestation check passes. Approve the
+                        update here to sync it to your paired devices, or review it in T3 Attested
+                        on
                       </T>{" "}
                       {environmentLabel ?? attestationCopy`the machine running this thread`}.
                     </>

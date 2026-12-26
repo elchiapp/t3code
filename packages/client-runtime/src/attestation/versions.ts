@@ -16,9 +16,21 @@ export interface DeviceVersionOperations {
 let registered: DeviceVersionOperations | undefined;
 const pending = new Map<string, DeviceVersionOperations>();
 const listeners = new Set<() => void>();
+const sharingActivityListeners = new Set<() => void>();
 
 function notifyOperationListeners() {
   for (const listener of listeners) listener();
+}
+
+export function notifyDeviceSharingActivity() {
+  for (const listener of sharingActivityListeners) listener();
+}
+
+export function subscribeDeviceSharingActivity(listener: () => void): () => void {
+  sharingActivityListeners.add(listener);
+  return () => {
+    sharingActivityListeners.delete(listener);
+  };
 }
 
 export function subscribeDeviceVersionOperations(listener: () => void): () => void {
@@ -32,16 +44,46 @@ function desktopBridge(): DesktopBridge | undefined {
   return (globalThis as { window?: { desktopBridge?: DesktopBridge } }).window?.desktopBridge;
 }
 
+function wrapDeviceSharing(send: DeviceSharing): DeviceSharing {
+  return async (command) => {
+    const result = await send(command);
+    if (
+      command.action === "share" ||
+      command.action === "start" ||
+      command.action === "stop" ||
+      command.action === "trust" ||
+      command.action === "unpair"
+    ) {
+      notifyDeviceSharingActivity();
+    }
+    return result;
+  };
+}
+
+const wrappedSharing = new WeakMap<DeviceSharing, DeviceSharing>();
+
+function trackedDeviceSharing(send: DeviceSharing | undefined): DeviceSharing | undefined {
+  if (!send) return undefined;
+  let wrapped = wrappedSharing.get(send);
+  if (!wrapped) {
+    wrapped = wrapDeviceSharing(send);
+    wrappedSharing.set(send, wrapped);
+  }
+  return wrapped;
+}
+
 export function deviceSharing(): DeviceSharing | undefined {
-  if (registered) return registered.deviceSharing;
-  return desktopBridge()?.deviceSharing;
+  if (registered) return trackedDeviceSharing(registered.deviceSharing);
+  return trackedDeviceSharing(desktopBridge()?.deviceSharing);
 }
 
 export async function shareVersion(reviewId: string, targets: readonly string[]) {
   const owner = pending.get(reviewId);
   if (!owner?.deviceSharing) throw new Error("Review this version again.");
   pending.delete(reviewId);
-  return owner.deviceSharing({ action: "share", reviewId, targets });
+  const result = await owner.deviceSharing({ action: "share", reviewId, targets });
+  notifyDeviceSharingActivity();
+  return result;
 }
 
 function operations(): DeviceVersionOperations | undefined {
@@ -125,7 +167,9 @@ export async function decideAttestationVersion(decision: AttestationVersionDecis
   }
   // Keep the owner during native authentication so closing the review can cancel that same operation.
   try {
-    return await owner.decide(decision);
+    const result = await owner.decide(decision);
+    if (result === "revoked") notifyDeviceSharingActivity();
+    return result;
   } finally {
     pending.delete(decision.reviewId);
   }

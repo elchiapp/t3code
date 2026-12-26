@@ -3239,7 +3239,7 @@ export const layerWsRpc = (
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
         [WS_METHODS.exchangeApprovalFrames]: ({ frame }) =>
           Effect.map(Clock.currentTimeMillis, (now) =>
-            exchangeApprovalFrames(currentSessionId, frame, now),
+            exchangeApprovalFrames(currentSessionId, frame, now, config.stateDir),
           ),
         [WS_METHODS.serverGetConfig]: (_input) =>
           loadServerConfig({

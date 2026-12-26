@@ -22,11 +22,13 @@ function fixture(label: ApprovalLabel) {
     .subarray(-65)
     .toString("base64");
   let devices: string | null = null;
+  const slots = new Map<string, string>();
   let entries: readonly Decision[] = [];
   let writes = 0,
     ms = 1_000_000;
   let different = false,
-    deny = false;
+    deny = false,
+    versionSuffix = "199";
   function review(component: Review["component"]): Review {
     const vm = component === "vm-firmware";
     return {
@@ -37,7 +39,7 @@ function fixture(label: ApprovalLabel) {
       binding: vm ? p.tlsSpkiSha256 : "tinfoilsh/confidential-model-router",
       vendor: vm ? "Google" : "Tinfoil",
       title: "Test",
-      version: vm ? "101" : "v0.0.199",
+      version: vm ? "101" : `v0.0.${versionSuffix}`,
       fingerprint: (different ? "e" : "a").repeat(vm ? 96 : 64),
       eligible: true,
       approvalState: "required",
@@ -61,55 +63,75 @@ function fixture(label: ApprovalLabel) {
     invalidate: () => {},
   };
   const now = () => ms;
-  const approvals = createDeviceApprovalController(ops, now, () => NodeCrypto.randomUUID());
-  const device = createDeviceSharing({
-    ...ops,
-    policy: async () => p,
-    take: approvals.takeForSharing,
-    now,
-    keys: {
-      label,
-      random: () => NodeCrypto.randomUUID(),
-      hash: async (s) => NodeCrypto.createHash("sha256").update(s).digest("hex"),
-      publicKey: async () => pub,
-      load: async () => devices,
-      save: async (s) => {
-        devices = s;
+  const makeInstance = () => {
+    const approvals = createDeviceApprovalController(ops, now, () => NodeCrypto.randomUUID());
+    const device = createDeviceSharing({
+      ...ops,
+      policy: async () => p,
+      take: approvals.takeForSharing,
+      now,
+      keys: {
+        label,
+        random: () => NodeCrypto.randomUUID(),
+        hash: async (s) => NodeCrypto.createHash("sha256").update(s).digest("hex"),
+        publicKey: async () => pub,
+        load: async () => devices,
+        save: async (s) => {
+          devices = s;
+        },
+        loadState: async (slot) => slots.get(slot) ?? null,
+        saveState: async (slot, data) => {
+          if (data === null) slots.delete(slot);
+          else slots.set(slot, data);
+        },
+        sign: async (s) => {
+          if (deny) throw new Error("cancelled");
+          return NodeCrypto.sign("sha256", Buffer.from(s), key.privateKey).toString("base64");
+        },
+        verify: async (k, s, b) =>
+          NodeCrypto.verify(
+            "sha256",
+            Buffer.from(s),
+            {
+              key: Buffer.concat([
+                Buffer.from("MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgA=", "base64"),
+                Buffer.from(k, "base64"),
+              ]),
+              type: "spki",
+              format: "der",
+            },
+            Buffer.from(b, "base64"),
+          ),
       },
-      sign: async (s) => {
-        if (deny) throw new Error("cancelled");
-        return NodeCrypto.sign("sha256", Buffer.from(s), key.privateKey).toString("base64");
-      },
-      verify: async (k, s, b) =>
-        NodeCrypto.verify(
-          "sha256",
-          Buffer.from(s),
-          {
-            key: Buffer.concat([
-              Buffer.from("MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgA=", "base64"),
-              Buffer.from(k, "base64"),
-            ]),
-            type: "spki",
-            format: "der",
-          },
-          Buffer.from(b, "base64"),
-        ),
-    },
-  });
-  const status = () => device.run({ action: "status" });
+    });
+    return { approvals, device };
+  };
+  let instance = makeInstance();
+  const status = () => instance.device.run({ action: "status" });
   return {
-    run: device.run,
+    run: ((command) => instance.device.run(command)) as typeof instance.device.run,
     status,
     writes: () => writes,
     entries: () => entries,
     exchange: async (...frames: string[]) =>
-      (await device.run({ action: "exchange", origin: p.origin, frames })).outgoing!,
+      (await instance.device.run({ action: "exchange", origin: p.origin, frames })).outgoing!,
     share: async (index = 1) =>
-      device.run({
+      instance.device.run({
         action: "share",
-        reviewId: (await approvals.review(p.origin))[index]!.id,
-        targets: (await status()).peers.filter((d) => d.ready).map((d) => d.id),
+        reviewId: (await instance.approvals.review(p.origin))[index]!.id,
+        targets: (await status()).peers.map((d) => d.id),
       }),
+    restart: () => {
+      instance.device.stop();
+      instance = makeInstance();
+    },
+    advance: (deltaMs: number) => {
+      ms += deltaMs;
+    },
+    setRelease: (suffix: string, diff: boolean) => {
+      versionSuffix = suffix;
+      different = diff;
+    },
     change: () => {
       different = true;
     },
@@ -117,7 +139,7 @@ function fixture(label: ApprovalLabel) {
       deny = true;
     },
     expire: () => {
-      ms += 300001;
+      ms += 30 * 24 * 60 * 60 * 1000 + 1;
     },
     revoke: () => {
       const v = review("inference-release");
@@ -169,6 +191,105 @@ it("can approve from Android for both Macs in one confirmed batch", async () => 
   await air.exchange(frame);
   for (const d of [phone, pro, air]) expect(d.entries()[0]?.version).toBe("v0.0.199");
 });
+it("delivers one approval automatically to offline paired devices after restarts and rejects replay or rollback", async () => {
+  const pro = fixture("MacBook Pro"),
+    air = fixture("MacBook Air");
+  await pair(pro, air);
+  // Air goes offline past the 45s presence window before Pro approves.
+  pro.advance(60_000);
+  air.advance(60_000);
+  expect((await pro.status()).peers[0]?.ready).toBe(false);
+
+  // Single approval on Pro succeeds even with Air offline and persists across restart.
+  await pro.share();
+  expect(pro.entries()[0]?.version).toBe("v0.0.199");
+  pro.restart();
+  const persistedFrame = await pro.exchange();
+  const parsed = JSON.parse(persistedFrame) as {
+    scope: string;
+    key: string;
+    label: string;
+    tickets: Array<{ body: string; signature: string }>;
+  };
+  expect(parsed.tickets).toHaveLength(1);
+  // Simulate server store-and-forward returning a ticket-only frame 10 days later.
+  const cachedFrame = JSON.stringify({
+    scope: parsed.scope,
+    key: parsed.key,
+    label: parsed.label,
+    discover: false,
+    requests: [],
+    tickets: parsed.tickets,
+  });
+
+  air.advance(10 * 24 * 60 * 60 * 1000);
+  air.restart();
+  await air.exchange(cachedFrame);
+  expect(air.writes()).toBe(1);
+  expect(air.entries()[0]?.version).toBe("v0.0.199");
+  // Ticket-only frames never falsely mark an offline peer as ready.
+  expect((await air.status()).peers[0]?.ready).toBe(false);
+
+  // Delivering the same cached frame again after another restart is a one-use no-op.
+  air.restart();
+  await air.exchange(cachedFrame);
+  expect(air.writes()).toBe(1);
+
+  // If Air advances to a newer release and live evidence later regresses, the consumed/older
+  // ticket cannot roll Air back.
+  air.advance(120_000);
+  pro.advance(10 * 24 * 60 * 60 * 1000 + 120_000);
+  air.setRelease("200", true);
+  pro.setRelease("200", true);
+  await air.share();
+  expect(air.entries()[0]?.version).toBe("v0.0.200");
+  air.setRelease("199", false);
+  air.restart();
+  await air.exchange(cachedFrame);
+  expect(air.entries()[0]?.version).toBe("v0.0.200");
+  expect(air.writes()).toBe(2);
+});
+it("drops persisted outgoing approval tickets when locally revoked", async () => {
+  const pro = fixture("MacBook Pro"),
+    air = fixture("MacBook Air");
+  await pair(pro, air);
+  await pro.share();
+  expect((JSON.parse(await pro.exchange()) as { tickets: unknown[] }).tickets).toHaveLength(1);
+  pro.revoke();
+  expect((JSON.parse(await pro.exchange()) as { tickets: unknown[] }).tickets).toHaveLength(0);
+  pro.restart();
+  expect((JSON.parse(await pro.exchange()) as { tickets: unknown[] }).tickets).toHaveLength(0);
+});
+it("rejects pre-pairing tickets after unpair and re-pair", async () => {
+  const pro = fixture("MacBook Pro"),
+    air = fixture("MacBook Air");
+  await pair(pro, air);
+  await pro.share();
+  const oldFrame = await pro.exchange();
+  await air.run({ action: "unpair", id: (await air.status()).peers[0]!.id });
+  air.advance(120_000);
+  pro.advance(120_000);
+  await air.run({ action: "start" });
+  await pro.run({ action: "start" });
+  await air.exchange(await pro.exchange());
+  const offer = (await air.status()).offers.at(-1)!;
+  await air.run({ action: "trust", id: offer.id, code: offer.code });
+  await air.exchange(oldFrame);
+  expect(air.writes()).toBe(0);
+});
+it("keeps applying valid sibling tickets when one component is locally revoked", async () => {
+  const phone = fixture("iPhone"),
+    linux = fixture("Linux");
+  await pair(phone, linux);
+  await phone.share(0);
+  await phone.share(1);
+  const frame = await phone.exchange();
+  linux.revoke(); // revokes inference-release only
+  await linux.exchange(frame);
+  expect(linux.writes()).toBe(1);
+  expect(linux.entries().find((d) => d.component === "vm-firmware")?.version).toBe("101");
+  expect(linux.entries().find((d) => d.component === "inference-release")?.action).toBe("revoke");
+});
 it("rejects altered, expired, wrong-policy or wrong-recipient delivery and changed evidence", async () => {
   for (const failure of [
     "expired",
@@ -203,9 +324,7 @@ it("rejects altered, expired, wrong-policy or wrong-recipient delivery and chang
       expect(c.writes()).toBe(0);
       continue;
     }
-    if (failure === "revoked" || failure === "evidence")
-      await expect(b.exchange(wire)).rejects.toThrow();
-    else await b.exchange(wire);
+    await b.exchange(wire);
     expect(b.writes()).toBe(0);
   }
 });

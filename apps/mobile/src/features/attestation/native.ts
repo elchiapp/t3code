@@ -87,5 +87,19 @@ export function pairedDeviceKeys(): DeviceKeys | undefined {
       SecureStore.setItemAsync(store, data, {
         keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
       }),
+    loadState: (slot) => {
+      if (!/^[a-z0-9-]+$/.test(slot))
+        return Promise.reject(new Error("Invalid device state slot."));
+      return SecureStore.getItemAsync(`t3-attested-approval-${slot}-v2`);
+    },
+    saveState: (slot, data) => {
+      if (!/^[a-z0-9-]+$/.test(slot))
+        return Promise.reject(new Error("Invalid device state slot."));
+      const key = `t3-attested-approval-${slot}-v2`;
+      if (data === null) return SecureStore.deleteItemAsync(key);
+      return SecureStore.setItemAsync(key, data, {
+        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      });
+    },
   };
 }

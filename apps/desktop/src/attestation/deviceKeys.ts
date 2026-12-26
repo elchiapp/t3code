@@ -69,6 +69,10 @@ export function desktopKeys(
     await NodeFSP.writeFile(keyFile, encrypted, { flag: "wx", mode: 0o600 });
     return privateKey;
   }
+  const slotPath = (slot: string) => {
+    if (!/^[a-z0-9-]+$/.test(slot)) throw new Error("Invalid device state slot.");
+    return NodePath.join(dir, `sync-${slot}.json`);
+  };
   let cached: string | undefined;
   return {
     label: platform === "linux" ? "Linux" : pro ? "MacBook Pro" : "MacBook Air",
@@ -80,6 +84,22 @@ export function desktopKeys(
       const temp = file + "." + NodeCrypto.randomUUID();
       await NodeFSP.writeFile(temp, data, { flag: "wx", mode: 0o600 });
       await NodeFSP.rename(temp, file);
+    },
+    loadState: async (slot) => (await read(slotPath(slot)))?.toString("utf8") ?? null,
+    saveState: async (slot, data) => {
+      const target = slotPath(slot);
+      if (data === null) {
+        try {
+          await NodeFSP.unlink(target);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+        return;
+      }
+      await prepare();
+      const temp = target + "." + NodeCrypto.randomUUID();
+      await NodeFSP.writeFile(temp, data, { flag: "wx", mode: 0o600 });
+      await NodeFSP.rename(temp, target);
     },
     publicKey: async (create) => {
       if (!cached)

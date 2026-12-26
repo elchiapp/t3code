@@ -141,7 +141,7 @@ export function SettingsAttestationRouteScreen() {
                           }
                         />
                         <Text className="text-xs text-foreground-muted">
-                          {peer.ready ? <T>Ready</T> : <T>Waiting for device</T>}
+                          {peer.ready ? <T>Ready</T> : <T>Syncs when online</T>}
                         </Text>
                       </View>
                     </View>

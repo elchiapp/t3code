@@ -1,6 +1,6 @@
 import { msg } from "gt-react-native";
-import { m as resolveAttestationCopy } from "../../i18n/messages";
-import type { AttestationRequest, AttestationStatus } from "@t3tools/contracts";
+import { mSource as resolveAttestationCopy } from "gt-react-native";
+import type { AttestationRequest, AttestationStatus } from "@t3tools/contracts/attestation";
 
 export interface MobileProofPolicy {
   readonly modelOrigin: string;

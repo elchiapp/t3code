@@ -2,8 +2,8 @@ import type {
   AttestationVersionReview,
   AttestationVersionDecision,
   DeviceSharing,
-  DesktopBridge,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/attestation";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
 
 export interface DeviceVersionOperations {
   readonly deviceSharing?: DeviceSharing;

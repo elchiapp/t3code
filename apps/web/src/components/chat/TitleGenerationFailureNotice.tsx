@@ -1,8 +1,9 @@
 import { T } from "gt-react";
 import { useGT as useAttestationCopy } from "gt-react";
 import { msg } from "gt-react";
-import { m as resolveAttestationCopy } from "../../i18n/messages";
-import type { EnvironmentId, OrchestrationV2TitleGenerationFailure } from "@t3tools/contracts";
+import { mSource as resolveAttestationCopy } from "gt-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TitleGenerationFailure } from "@t3tools/contracts/orchestrationV2";
 import {
   deviceSharing,
   localAttestationOrigin,

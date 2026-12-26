@@ -1,26 +1,34 @@
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-  EnvironmentId,
   type EnvironmentSpeechModel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
 import {
   encodeSpeechImaAdpcm,
   encodeSpeechPcmRequest,
   speechPcm16ToFloat32,
 } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
   type PreparedConnection,
 } from "../connection/model.ts";
+import { errorI18nMessage } from "../errors/translatable.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import {
+  downloadSpeechSynthesisModel,
   finishOpenRouterSignIn,
+  getCloudSpeechKeys,
   installEnvironmentSpeechModel,
+  isSpeechModelBusyError,
+  linkEnvironmentSpeechModels,
+  requireCloudSpeechKey,
+  speechModelDownloadErrorDetail,
   startSpeechSynthesis,
   transcribeEnvironmentPcm,
 } from "./environment.ts";
@@ -141,6 +149,65 @@ describe("startSpeechSynthesis", () => {
   );
 });
 
+describe("isSpeechModelBusyError", () => {
+  it.effect.each([
+    { reason: "speech_busy", busy: true },
+    { reason: "invalid_command", busy: false },
+  ])("is $busy when a model download is refused with $reason", ({ reason, busy }) =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        downloadSpeechSynthesisModel(SPEECH_PREPARED, "kokoro").pipe(
+          Effect.provide(
+            RpcHttp.layerRemoteHttpClient(() =>
+              Promise.resolve(
+                Response.json(
+                  {
+                    _tag: "EnvironmentRequestInvalidError",
+                    code: "invalid_request",
+                    reason,
+                    traceId: "trace-1",
+                  },
+                  { status: 400 },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(isSpeechModelBusyError(error)).toBe(busy);
+    }),
+  );
+});
+
+describe("linkEnvironmentSpeechModels", () => {
+  it.effect("says when no file at the path matches a supported model", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        linkEnvironmentSpeechModels(SPEECH_PREPARED, "/models/other.gguf").pipe(
+          Effect.provide(
+            RpcHttp.layerRemoteHttpClient(() =>
+              Promise.resolve(
+                Response.json(
+                  {
+                    _tag: "EnvironmentRequestInvalidError",
+                    code: "invalid_request",
+                    reason: "speech_model_unmatched",
+                    traceId: "trace-1",
+                  },
+                  { status: 400 },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(errorI18nMessage(error)).toEqual([
+        "No file at that path matches a supported model variant that is not installed yet.",
+      ]);
+    }),
+  );
+});
+
 describe("transcribeEnvironmentPcm", () => {
   const s16le = new Uint8Array(new Int16Array([16384, -32768, 8192, -4096]).buffer);
   const fakeM4a = new Uint8Array([0, 0, 0, 20, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20]);
@@ -220,6 +287,62 @@ describe("finishOpenRouterSignIn", () => {
       );
       expect(error._tag).toBe("OpenRouterSignInError");
       expect(error.message).toBe("OpenRouter didn’t accept this sign-in. Sign in again.");
+    }),
+  );
+});
+
+describe("requireCloudSpeechKey", () => {
+  it.effect("asks the server to warm the OpenRouter catalog only when starting OpenRouter", () =>
+    Effect.gen(function* () {
+      const urls: string[] = [];
+      const httpLayer = RpcHttp.layerRemoteHttpClient((input) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        urls.push(`${url.pathname}${url.search}`);
+        return Promise.resolve(
+          Response.json({ openai: true, xai: false, openrouter: true, elevenlabs: false }),
+        );
+      });
+
+      yield* getCloudSpeechKeys(SPEECH_PREPARED).pipe(Effect.provide(httpLayer));
+      yield* requireCloudSpeechKey(SPEECH_PREPARED, "openai").pipe(Effect.provide(httpLayer));
+      yield* requireCloudSpeechKey(SPEECH_PREPARED, "openrouter").pipe(Effect.provide(httpLayer));
+
+      expect(urls).toEqual([
+        "/api/voice/cloud/keys",
+        "/api/voice/cloud/keys",
+        "/api/voice/cloud/keys?warm=openrouter",
+      ]);
+    }),
+  );
+});
+
+describe("speechModelDownloadErrorDetail", () => {
+  it.effect("reads the server-supplied detail from an EnvironmentInternalError", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        downloadSpeechSynthesisModel(SPEECH_PREPARED, "kokoro-82m").pipe(
+          Effect.provide(
+            RpcHttp.layerRemoteHttpClient(() =>
+              Promise.resolve(
+                Response.json(
+                  {
+                    _tag: "EnvironmentInternalError",
+                    code: "internal_error",
+                    reason: "internal_error",
+                    detail: "The model download server answered with HTTP 503.",
+                    traceId: "trace-1",
+                  },
+                  { status: 500 },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(speechModelDownloadErrorDetail(error)).toBe(
+        "The model download server answered with HTTP 503.",
+      );
+      expect(error.message).toBe("The model download server answered with HTTP 503.");
     }),
   );
 });

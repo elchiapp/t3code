@@ -1,4 +1,4 @@
-import type { DeviceSharingRequest, DeviceSharingStatus } from "@t3tools/contracts";
+import type { DeviceSharingRequest, DeviceSharingStatus } from "@t3tools/contracts/attestation";
 import { registerDeviceVersionOperations } from "@t3tools/client-runtime/attestation";
 import { describe, expect, it } from "vite-plus/test";
 import { render } from "../../../test/render";

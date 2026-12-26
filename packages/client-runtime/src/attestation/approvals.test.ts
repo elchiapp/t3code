@@ -1,6 +1,6 @@
 import { sameReviewedVersion } from "./versions.ts";
 import { expect, it } from "vite-plus/test";
-import type { AttestationVersionReview } from "@t3tools/contracts";
+import type { AttestationVersionReview } from "@t3tools/contracts/attestation";
 import { createDeviceApprovalController, type DeviceVersionDecisionRecord } from "./approvals.ts";
 
 function setup(initialDecisions: ReadonlyArray<DeviceVersionDecisionRecord> = []) {

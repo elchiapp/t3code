@@ -1,7 +1,10 @@
 import { msg, T, useGT as useAttestationCopy } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { AttestationVersionReview as Review, DeviceSharingStatus } from "@t3tools/contracts";
+import type {
+  AttestationVersionReview as Review,
+  DeviceSharingStatus,
+} from "@t3tools/contracts/attestation";
 import {
   canReviewAttestationVersions,
   clientAttestation,
@@ -12,7 +15,7 @@ import {
   shareVersion,
   subscribeDeviceVersionOperations,
 } from "@t3tools/client-runtime/attestation";
-import { m as resolveAttestationCopy } from "../../i18n/messages";
+import { mSource as resolveAttestationCopy } from "gt-react";
 import { Button } from "../ui/button";
 
 function reviewNeedsRefresh(expiresAt: number): boolean {

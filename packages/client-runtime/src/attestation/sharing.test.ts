@@ -5,7 +5,7 @@ import type {
   ApprovalLabel,
   AttestationVersionReview as Review,
   DeviceVersionDecisionRecord as Decision,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/attestation";
 import { createDeviceSharing } from "./sharing.ts";
 import { createDeviceApprovalController } from "./approvals.ts";
 

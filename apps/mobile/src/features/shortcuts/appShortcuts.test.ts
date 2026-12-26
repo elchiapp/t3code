@@ -1,3 +1,4 @@
+import { mSource } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { RecentThreadShortcut } from "../../persistence/imperative";
@@ -38,7 +39,7 @@ describe("shortcutHref", () => {
 
 describe("buildShortcutActions", () => {
   it("publishes two No project quick actions with SF Symbols on iOS", () => {
-    expect(buildShortcutActions([thread("a"), thread("b")], "ios")).toEqual([
+    expect(buildShortcutActions([thread("a"), thread("b")], mSource, "ios")).toEqual([
       {
         id: "new-scratch",
         title: "New thread",
@@ -57,7 +58,11 @@ describe("buildShortcutActions", () => {
   });
 
   it("publishes both No project actions plus up to two recent threads on Android", () => {
-    const actions = buildShortcutActions([thread("a"), thread("b"), thread("c")], "android");
+    const actions = buildShortcutActions(
+      [thread("a"), thread("b"), thread("c")],
+      mSource,
+      "android",
+    );
     expect(actions.map((action) => ({ id: action.id, href: action.params?.href }))).toEqual([
       { id: "new-scratch", href: "/new/scratch" },
       { id: "new-scratch-dictate", href: "/new/scratch?dictate=1" },

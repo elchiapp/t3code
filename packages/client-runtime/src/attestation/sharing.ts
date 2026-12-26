@@ -5,7 +5,7 @@ import type {
   DeviceVersionDecisionRecord as Decision,
   DeviceSharing,
   DeviceSharingStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/attestation";
 import { sameReviewedVersion } from "./versions.ts";
 
 export interface SharingPolicy {

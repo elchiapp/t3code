@@ -1,12 +1,13 @@
 import { msg } from "gt-i18n";
-import { mFallback } from "gt-i18n";
+import { mSource as mFallback } from "gt-i18n";
 import {
   attestationScope,
   failedAttestation,
   missingAttestation as absent,
   localAttestationOrigin as localOrigin,
 } from "./scope.ts";
-import type { AttestationRequest, AttestationStatus, DesktopBridge } from "@t3tools/contracts";
+import type { AttestationRequest, AttestationStatus } from "@t3tools/contracts/attestation";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 export { createDeviceSharing, type SharingOperations, type DeviceKeys } from "./sharing.ts";
 export { withClientAttestationThread } from "./commands.ts";

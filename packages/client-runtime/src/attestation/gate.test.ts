@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { ClientAttestationGate, unavailableAttestation } from "./gate.ts";
-import type { AttestationStatus } from "@t3tools/contracts";
+import type { AttestationStatus } from "@t3tools/contracts/attestation";
 
 const origin = "https://host.example:8446";
 const good = (expiresAt = 60_000): AttestationStatus => ({

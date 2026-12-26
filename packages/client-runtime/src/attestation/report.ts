@@ -1,7 +1,7 @@
 import { msg } from "gt-i18n";
-import { mFallback } from "gt-i18n";
+import { mSource as mFallback } from "gt-i18n";
 import { attestationScope, failedAttestation, missingAttestation } from "./scope.ts";
-import type { AttestationStatus } from "@t3tools/contracts";
+import type { AttestationStatus } from "@t3tools/contracts/attestation";
 
 export interface AttestationProvider {
   readonly instanceId: string;

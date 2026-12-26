@@ -1,4 +1,5 @@
-import { CommandId, type OrchestrationV2TitleGenerationFailure } from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import { type OrchestrationV2TitleGenerationFailure } from "@t3tools/contracts/orchestrationV2";
 import { registerDeviceVersionOperations } from "@t3tools/client-runtime/attestation";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";

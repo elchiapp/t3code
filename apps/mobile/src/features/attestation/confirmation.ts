@@ -1,5 +1,5 @@
 import { msg } from "gt-react-native";
-import { m as resolveAttestationCopy } from "../../i18n/messages";
+import { mSource as resolveAttestationCopy } from "gt-react-native";
 import { Alert } from "react-native";
 import { clientAttestation } from "@t3tools/client-runtime/attestation";
 

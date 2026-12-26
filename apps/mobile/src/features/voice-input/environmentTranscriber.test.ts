@@ -1,4 +1,4 @@
-import type { SpeechPcm } from "@t3tools/shared/speech";
+import type { SpeechUpload } from "@t3tools/shared/speech";
 import { expect, it, vi } from "vite-plus/test";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
 
@@ -27,7 +27,7 @@ it("never uploads a recording whose grant changed while the phone decoded it", a
 });
 
 it("uploads the decoded 16-bit samples only after the recording is finished", async () => {
-  const upload = vi.fn(async (pcm: SpeechPcm) => {
+  const upload = vi.fn(async (pcm: SpeechUpload) => {
     expect(pcm).toEqual({ s16le: new Uint8Array([0, 128, 0, 64]) });
     return "hello";
   });
@@ -49,10 +49,38 @@ it("uploads the decoded 16-bit samples only after the recording is finished", as
   await expect(recording.transcribe("file:///draft.m4a", options)).resolves.toBe("hello");
 });
 
+it("uploads an odd-length M4A intact and rechecks the grant after reading it", async () => {
+  const bytes = new Uint8Array([1, 2, 3]);
+  let granted = true;
+  const upload = vi.fn(async () => "hello");
+  const decode = vi.fn();
+  const readM4a = vi.fn(async () => bytes);
+  const transcriber = createEnvironmentTranscriber({
+    canSend: () => granted,
+    prepare: async () => "en",
+    readM4a,
+    decode,
+    upload,
+  });
+  const options = { signal: new AbortController().signal };
+  const recording = await transcriber.prepare(options);
+  await recording.transcribe("file:///voice.m4a", options);
+  expect(upload).toHaveBeenCalledWith({ m4a: bytes }, options.signal);
+  readM4a.mockImplementationOnce(async () => {
+    granted = false;
+    return bytes;
+  });
+  await expect(recording.transcribe("file:///voice.m4a", options)).rejects.toMatchObject({
+    code: "cancelled",
+  });
+  expect(upload).toHaveBeenCalledTimes(1);
+  expect(decode).not.toHaveBeenCalled();
+});
+
 it("uploads compressed M4A directly without on-device PCM decoding when supported", async () => {
   const m4a = new Uint8Array([0, 0, 0, 20, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20]);
   const decode = vi.fn(async () => new Uint8Array([0, 0]));
-  const upload = vi.fn(async (pcm: SpeechPcm) => {
+  const upload = vi.fn(async (pcm: SpeechUpload) => {
     expect(pcm).toEqual({ m4a });
     return "compressed hello";
   });
@@ -73,7 +101,7 @@ it("uploads compressed M4A directly without on-device PCM decoding when supporte
 
 it("falls back to on-device PCM decoding when compressed read returns null or non-M4A bytes", async () => {
   const decode = vi.fn(async () => new Uint8Array([0, 128, 0, 64]));
-  const upload = vi.fn(async (pcm: SpeechPcm) => {
+  const upload = vi.fn(async (pcm: SpeechUpload) => {
     expect(pcm).toEqual({ s16le: new Uint8Array([0, 128, 0, 64]) });
     return "fallback hello";
   });

@@ -1,16 +1,19 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import {
   CommandId,
-  type ChatAttachment,
   type MessageId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
   type RunId,
-  type ServerSettingsError,
-  TextGenerationError,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -29,6 +32,7 @@ import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 import { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
+import { timeoutResponse } from "@t3tools/provider-core/server/textGenerationOperations";
 
 const MAX_FAILURE_MESSAGE = 280;
 
@@ -116,6 +120,8 @@ type Outcome =
     };
 
 const MAX_FAILURE_MESSAGE_LENGTH = 300;
+// Bounds all initial-title attempts; runners otherwise wait minutes each, keeping the shimmer on.
+const INITIAL_TITLE_TIMEOUT = "45 seconds";
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission or quota refusal fails the same way on every attempt.
 const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limit)\b/iu;
@@ -134,10 +140,7 @@ function failureMessage(cause: Cause.Cause<unknown>): string {
   const detail = lines.at(-1);
   if (detail === undefined) return "Title generation failed.";
   if (detail.length <= MAX_FAILURE_MESSAGE_LENGTH) return detail;
-  const keep = MAX_FAILURE_MESSAGE_LENGTH - 1;
-  const last = detail.charCodeAt(keep - 1);
-  const end = keep - (last >= 0xd800 && last <= 0xdbff ? 1 : 0);
-  return `${detail.slice(0, end)}…`;
+  return `${graphemePrefix(detail, MAX_FAILURE_MESSAGE_LENGTH - 1)}…`;
 }
 
 const make = Effect.gen(function* () {
@@ -306,6 +309,12 @@ const make = Effect.gen(function* () {
         modelSelection: settings.textGenerationModelSelection,
         projectId: projection.thread.projectId,
       });
+      if (result.declined) {
+        return {
+          status: "failed" as const,
+          message: "The model declined to write a title for this thread.",
+        };
+      }
       const generatedTitle = result.title.trim();
       return generatedTitle === "New thread" ||
         (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
@@ -316,6 +325,10 @@ const make = Effect.gen(function* () {
         times: input.kind.type === "initial" ? 2 : 0,
         schedule: Schedule.exponential("2 seconds"),
         while: isRetryableFailure,
+      }),
+      timeoutResponse({
+        operation: "generateThreadTitle",
+        responseTimeout: input.kind.type === "initial" ? INITIAL_TITLE_TIMEOUT : undefined,
       }),
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)

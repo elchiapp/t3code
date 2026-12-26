@@ -1,4 +1,4 @@
-import type { DeviceSharingRequest, DeviceSharingStatus } from "@t3tools/contracts";
+import type { DeviceSharingRequest, DeviceSharingStatus } from "@t3tools/contracts/attestation";
 import {
   deviceSharing,
   subscribeDeviceVersionOperations,

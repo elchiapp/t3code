@@ -1,5 +1,5 @@
 import { msg } from "gt-react";
-import { m as resolveAttestationCopy } from "../i18n/messages";
+import { mSource as resolveAttestationCopy } from "gt-react";
 import { useSyncExternalStore } from "react";
 import {
   clientAttestation,

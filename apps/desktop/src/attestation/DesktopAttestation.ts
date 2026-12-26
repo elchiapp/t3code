@@ -7,7 +7,7 @@ import {
   type DeviceSharingRequest,
   type DeviceSharingStatus,
   type AttestationVersionDecision,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/attestation";
 import { desktopKeys } from "./deviceKeys.ts";
 import * as NodeFS from "node:fs";
 import {

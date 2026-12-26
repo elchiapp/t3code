@@ -1,9 +1,10 @@
 import {
   SPEECH_MAX_OPTIONS_BYTES,
-  type SpeechCustomWords,
-  type SpeechBenchmarkTier,
   SpeechTranscriptionOptions,
-} from "@t3tools/contracts";
+  type SpeechCustomWords,
+  type SpeechAudioEncoding,
+  type SpeechBenchmarkTier,
+} from "@t3tools/contracts/speech";
 import * as Schema from "effect/Schema";
 import recommendationPolicy from "./speechRecommendationPolicy.json" with { type: "json" };
 
@@ -14,6 +15,7 @@ export type SpeechRecommendationRole = "recommended" | "faster" | "accurate";
 type RecommendationModel = {
   readonly id: string;
   readonly languages: readonly string[];
+  readonly supportsStreaming?: boolean;
   readonly benchmark?: {
     readonly accuracy: Readonly<Record<string, { readonly errorPercent: number }>>;
     readonly secondsPer30s: {
@@ -48,13 +50,22 @@ export function recommendSpeechModels(
     const error = Math.exp(
       measured.reduce((sum, value) => sum + Math.log(value), 0) / measured.length,
     );
+    const worst = Math.max(...measured);
+    // A model three times as fast may make speedTradeErrorShare more errors.
+    const blended = (1 - policy.worstLanguageWeight) * error + policy.worstLanguageWeight * worst;
+    const accuracy = model.supportsStreaming
+      ? blended * (1 - policy.streamingErrorDiscount)
+      : blended;
+    const speedWeight = Math.log(1 / (1 - policy.speedTradeErrorShare)) / Math.log(3);
     return [
       {
         id: model.id,
         error,
-        worst: Math.max(...measured),
+        worst,
         wait,
-        cost: error + policy.waitWeight * Math.max(0, wait - policy.freeWaitSeconds),
+        cost:
+          Math.log(accuracy + policy.errorOffsetPercent) +
+          speedWeight * Math.log(Math.max(wait, policy.instantWaitSeconds)),
       },
     ];
   });
@@ -67,9 +78,13 @@ export function recommendSpeechModels(
       undefined,
     );
   const withinBudget = pool.filter((model) => model.wait <= policy.overallMaxWaitSeconds);
+  const withinAccurateBudget = pool.filter((model) => model.wait <= policy.accurateMaxWaitSeconds);
+  // Past the overall budget the score decides within the Accurate budget, then the quickest wins.
   const best = (
     useful.length
-      ? lowest(withinBudget.length ? withinBudget : pool, (model) => model.cost)
+      ? (lowest(withinBudget, (model) => model.cost) ??
+        lowest(withinAccurateBudget, (model) => model.cost) ??
+        lowest(pool, (model) => model.wait + model.error / 1000))
       : lowest(pool, (model) => model.worst + model.error / 1000)
   )!;
   const quicker = pool.filter((model) => model.wait < best.wait);
@@ -208,12 +223,99 @@ export function encodeSpeechPcm16(pcm: Float32Array): Uint8Array<ArrayBuffer> {
   return new Uint8Array(samples.buffer);
 }
 
-/** 16 kHz mono audio upload: Float32 PCM, 16-bit PCM, 4-bit IMA-ADPCM, or compressed M4A/AAC. */
-export type SpeechPcm =
-  | Uint8Array
-  | { readonly s16le: Uint8Array }
-  | { readonly adpcm: Uint8Array }
-  | { readonly m4a: Uint8Array };
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder("utf-8", { fatal: true });
+
+// Big-endian ASCII chunk tags for RIFF/WAVE headers, avoiding per-WAV TextEncoder allocations.
+const WAV_TAG_RIFF = 0x52494646;
+const WAV_TAG_WAVE = 0x57415645;
+const WAV_TAG_FMT = 0x666d7420;
+const WAV_TAG_DATA = 0x64617461;
+
+/** Encodes the recorder's 16 kHz mono samples as PCM16 WAV. */
+export function encodeSpeechWav(samples: Float32Array | { readonly s16le: Uint8Array }) {
+  const pcm = samples instanceof Float32Array ? encodeSpeechPcm16(samples) : samples.s16le;
+  const buffer = new ArrayBuffer(44 + pcm.byteLength);
+  const view = new DataView(buffer);
+  view.setUint32(0, WAV_TAG_RIFF, false);
+  view.setUint32(4, buffer.byteLength - 8, true);
+  view.setUint32(8, WAV_TAG_WAVE, false);
+  view.setUint32(12, WAV_TAG_FMT, false);
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 16_000, true);
+  view.setUint32(28, 32_000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  view.setUint32(36, WAV_TAG_DATA, false);
+  view.setUint32(40, buffer.byteLength - 44, true);
+  new Uint8Array(buffer, 44).set(pcm);
+  return new Uint8Array(buffer);
+}
+
+export function voiceM4aMode(capabilities: object | undefined) {
+  const mode = capabilities && "voiceM4a" in capabilities ? capabilities.voiceM4a : undefined;
+  return mode === "decode" || mode === "passthrough" ? mode : undefined;
+}
+
+const acceptsM4a = (driver: string | undefined) => driver === "codex" || driver === "antigravity";
+
+export interface SelectableAudioModel {
+  readonly driver: string;
+  readonly supportsAudioInput?: boolean | undefined;
+}
+
+// ACP registry agents report audio support only after their session starts.
+const needsWav = (model: SelectableAudioModel) =>
+  (model.supportsAudioInput === true || model.driver === "acpRegistry") &&
+  !acceptsM4a(model.driver);
+
+// The attachment can upload before the user switches agents. Without host conversion,
+// keep it playable by every selectable audio model.
+export function m4aRecordingName(
+  path: string,
+  driver: string | undefined,
+  durationMillis: number | undefined,
+  createdAt: number,
+  capabilities?: object,
+  selectableModels: readonly SelectableAudioModel[] = [],
+) {
+  if (
+    !path.endsWith(".m4a") ||
+    (voiceM4aMode(capabilities) !== "decode" &&
+      (!acceptsM4a(driver) || selectableModels.some(needsWav)))
+  )
+    return null;
+  const ms = Math.round(durationMillis ?? 0);
+  return Number.isSafeInteger(ms) && ms > 0 && ms < 1_000_000_000
+    ? `recording-${createdAt}-${ms}ms.m4a`
+    : null;
+}
+
+/** M4A is variable-rate. Recorder WAVs have a 44-byte header and 32,000 bytes per second. */
+export function voiceMessageDuration(file: {
+  readonly name: string;
+  readonly mimeType?: string | undefined;
+  readonly sizeBytes: number;
+}): number | null {
+  if (file.name.endsWith(".m4a")) {
+    if (file.sizeBytes <= 0 || (file.mimeType && file.mimeType !== "audio/mp4")) return null;
+    const match = /^recording-\d{13}-([1-9]\d{0,8})ms\.m4a$/.exec(file.name);
+    return match ? Number(match[1]) / 1_000 : null;
+  }
+  if (
+    (file.mimeType && file.mimeType !== "audio/wav") ||
+    !/^(?:Voice(?: [1-9]\d*)?|recording-\d{13})\.wav$/.test(file.name) ||
+    file.sizeBytes <= 44 ||
+    file.sizeBytes % 2 !== 0
+  )
+    return null;
+  return (file.sizeBytes - 44) / 32_000;
+}
+
+/** 16 kHz mono PCM: Float32 bytes, or the 16-bit samples a phone records. */
+export type SpeechPcm = Uint8Array | { readonly s16le: Uint8Array };
 
 /** Widens 16-bit little-endian samples to the Float32 bytes speech models read. */
 export function speechPcm16ToFloat32(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
@@ -339,6 +441,10 @@ export function isSpeechM4aContainer(bytes: Uint8Array): boolean {
 }
 
 const FORMAT_MASK = 0xc000_0000;
+export type SpeechUpload =
+  | SpeechPcm
+  | { readonly adpcm: Uint8Array }
+  | { readonly m4a: Uint8Array };
 const M4A_FLAG = 0x4000_0000;
 const PCM16_FLAG = 0x8000_0000;
 const ADPCM_FLAG = 0xc000_0000;
@@ -349,10 +455,10 @@ const ADPCM_FLAG = 0xc000_0000;
  * older servers that read only Float32 reject them as oversized options rather than misparsing.
  */
 export function encodeSpeechPcmRequest(
-  pcm: SpeechPcm,
+  pcm: SpeechUpload,
   options: SpeechTranscriptionOptions,
 ): Uint8Array<ArrayBuffer> {
-  const metadata = new TextEncoder().encode(encodeOptions(options));
+  const metadata = textEncoder.encode(encodeOptions(options));
   if (metadata.byteLength > SPEECH_MAX_OPTIONS_BYTES)
     throw new Error("Speech options are too large.");
   let flag = 0;
@@ -384,34 +490,42 @@ export type DecodedSpeechUpload =
       readonly options: SpeechTranscriptionOptions;
     };
 
-/** Decodes any framed speech upload into Float32 PCM (inline) or validated M4A bytes. */
-export function decodeSpeechUploadRequest(body: Uint8Array): DecodedSpeechUpload {
+/** Splits the framed request without widening PCM16, so WAV/PCM16 consumers avoid extra copies. */
+export function decodeSpeechUpload(body: Uint8Array) {
   if (body.byteLength < 4) throw new Error("Missing speech options.");
   const header = new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(0, true);
   const format = (header & FORMAT_MASK) >>> 0;
+  const pcm16 = format === PCM16_FLAG;
+  const m4a = format === M4A_FLAG;
   const length = header - format;
   if (length > SPEECH_MAX_OPTIONS_BYTES || 4 + length >= body.byteLength)
     throw new Error("Invalid speech options length.");
-  const options = decodeOptions(
-    new TextDecoder("utf-8", { fatal: true }).decode(body.subarray(4, 4 + length)),
-  );
+  const options = decodeOptions(textDecoder.decode(body.subarray(4, 4 + length)));
   const audio = body.subarray(4 + length);
-  if (format === M4A_FLAG) {
+  if (format === ADPCM_FLAG) {
+    return { audio: decodeSpeechImaAdpcmToFloat32(audio), encoding: "float32" as const, options };
+  }
+  if (pcm16 && audio.byteLength % 2 !== 0) throw new Error("Invalid 16-bit PCM audio length.");
+  const encoding: SpeechAudioEncoding | "m4a" = m4a ? "m4a" : pcm16 ? "pcm16" : "float32";
+  return { audio, encoding, options };
+}
+
+/** Returns Float32 PCM for an uncompressed request. */
+export function decodeSpeechPcmRequest(body: Uint8Array) {
+  const { audio, encoding, options } = decodeSpeechUpload(body);
+  if (encoding === "m4a") throw new Error("Expected PCM audio.");
+  return { pcm: encoding === "pcm16" ? speechPcm16ToFloat32(audio) : audio, options };
+}
+
+export function decodeSpeechUploadRequest(body: Uint8Array): DecodedSpeechUpload {
+  const { audio, encoding, options } = decodeSpeechUpload(body);
+  if (encoding === "m4a") {
     if (!isSpeechM4aContainer(audio)) throw new Error("Invalid M4A audio container.");
     return { kind: "m4a", m4a: audio, options };
   }
-  if (format === ADPCM_FLAG) {
-    return { kind: "pcm", pcm: decodeSpeechImaAdpcmToFloat32(audio), options };
-  }
-  if (format === PCM16_FLAG) {
-    return { kind: "pcm", pcm: speechPcm16ToFloat32(audio), options };
-  }
-  return { kind: "pcm", pcm: audio, options };
-}
-
-/** Returns Float32 PCM, whichever PCM samples the request carried. */
-export function decodeSpeechPcmRequest(body: Uint8Array) {
-  const decoded = decodeSpeechUploadRequest(body);
-  if (decoded.kind !== "pcm") throw new Error("Compressed audio requires container decoding.");
-  return { pcm: decoded.pcm, options: decoded.options };
+  return {
+    kind: "pcm",
+    pcm: encoding === "pcm16" ? speechPcm16ToFloat32(audio) : audio,
+    options,
+  };
 }

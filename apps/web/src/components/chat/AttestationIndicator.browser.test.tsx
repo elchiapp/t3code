@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import type { AttestationStatus } from "@t3tools/contracts";
+import type { AttestationStatus } from "@t3tools/contracts/attestation";
 
 // The popup sits above the dialog's backdrop only with the app's styles.
 import "~/index.css";

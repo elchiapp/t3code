@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -82,6 +82,7 @@ describe("deployment thread host", () => {
     const result = newTaskDestination({
       projects,
       requestId: "request",
+      onReadyMachine: (project) => project,
       useLastProject: true,
       currentProject: { environmentId: first.environmentId, projectId: first.id },
       lastProject: undefined,
@@ -227,6 +228,7 @@ describe("newTaskDestination", () => {
         projectId: options.filtered.id,
       },
       lastProject: options.last,
+      onReadyMachine: (project) => project,
     });
   }
 

@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
 import type { PreviewStreamControl } from "@t3tools/client-runtime/preview/server-browser-stream";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
@@ -14,7 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { T, useGT } from "gt-react";
+import { useMessages, T, useGT } from "gt-react";
 
 import { useChatCanvas } from "../chat/ChatCanvasContext";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
@@ -42,8 +42,10 @@ import {
   type PreviewMiniPlayerState,
   browserMiniPlayerSource,
   previewMiniPlayerSourceKey,
+  previewMiniPlayerSourceThreadRef,
   usePreviewMiniPlayerStore,
 } from "~/previewMiniPlayerStore";
+import { whenPreviewTabKnown } from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useDeviceState } from "~/state/device";
 
@@ -61,6 +63,7 @@ import {
   PREVIEW_MINI_PLAYER_CORNER_RADIUS,
   PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX,
   type PreviewMiniPlayerFrame,
+  type PreviewMiniPlayerSourceSize,
   resolveDeviceMiniPlayerCornerRadius,
   resolveDeviceMiniPlayerSourceSize,
 } from "./previewMiniPlayerLayout";
@@ -68,6 +71,7 @@ import {
   miniPlayerDeviceViewId,
   streamedSourceKey,
   useBrowserMiniPlayerSource,
+  useControlBarHeight,
   useHeldSourceSize,
   useStreamedSourceSize,
 } from "./threadPreviewMiniPlayerState";
@@ -113,8 +117,15 @@ export function ThreadPreviewMiniPlayer({ threadRef, miniPlayer }: Props) {
   );
 }
 
-function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly tabId: string }) {
+function BrowserMiniPlayer({
+  threadRef: hostRef,
+  tabId,
+  miniPlayer,
+}: Props & { readonly tabId: string }) {
+  const m = useMessages();
   const gt = useGT();
+  const threadRef = previewMiniPlayerSourceThreadRef(hostRef, miniPlayer.source);
+  const foreign = threadRef !== hostRef;
   const httpBaseUrl = useEnvironmentHttpBaseUrl(threadRef.environmentId);
   const { serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize } =
     useBrowserMiniPlayerSource(threadRef, tabId);
@@ -135,8 +146,8 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
   );
 
   const openInPanel = () => {
-    usePreviewMiniPlayerStore.getState().close(threadRef);
-    useRightPanelStore.getState().openBrowser(threadRef, tabId);
+    usePreviewMiniPlayerStore.getState().close(hostRef);
+    useRightPanelStore.getState().openBrowser(hostRef, tabId);
   };
 
   const toggleNativePictureInPicture = async () => {
@@ -180,12 +191,12 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
 
   return (
     <MiniPlayerShell
-      threadRef={threadRef}
+      threadRef={hostRef}
       miniPlayer={miniPlayer}
       sourceSize={sourceSize}
       label={gt`Floating browser preview`}
       recording={recording}
-      onOpenInPanel={openInPanel}
+      onOpenInPanel={foreign ? undefined : openInPanel}
       pillActions={
         canPopOut ? (
           <SharedTooltipTrigger
@@ -236,7 +247,16 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
                     true,
                   )
                 }
-                onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "floating")}
+                onControlBarHeight={(height) => useControlBarHeight.setState(height, true)}
+                onPopup={(popupTabId) =>
+                  foreign
+                    ? whenPreviewTabKnown(threadRef, popupTabId, () =>
+                        usePreviewMiniPlayerStore
+                          .getState()
+                          .open(hostRef, browserMiniPlayerSource(popupTabId, threadRef.threadId)),
+                      )
+                    : showPreviewPopup(threadRef, popupTabId, "floating")
+                }
                 className="size-full"
               />
             </div>
@@ -353,9 +373,10 @@ function MiniPlayerShell({
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly miniPlayer: PreviewMiniPlayerState;
-  readonly sourceSize: PreviewMiniPlayerSize;
+  readonly sourceSize: PreviewMiniPlayerSourceSize;
   readonly label: string;
-  readonly onOpenInPanel: () => void;
+  /** Absent for another thread's browser, which the host's panel cannot hold. */
+  readonly onOpenInPanel: (() => void) | undefined;
   readonly pillActions?: ReactNode;
   readonly recording?: boolean;
   readonly cornerRadius?: (frame: PreviewMiniPlayerSize) => number;
@@ -550,24 +571,26 @@ function MiniPlayerShell({
                   <span className="size-2 rounded-full bg-destructive motion-safe:animate-status-pulse" />
                 </span>
               ) : null}
-              <SharedTooltipTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={gt`Open preview in right panel`}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={onOpenInPanel}
-                  />
-                }
-                label={
-                  <>
-                    <T>Open in right panel</T>
-                  </>
-                }
-              >
-                <PanelRightIcon />
-              </SharedTooltipTrigger>
+              {onOpenInPanel ? (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={gt`Open preview in right panel`}
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={onOpenInPanel}
+                    />
+                  }
+                  label={
+                    <>
+                      <T>Open in right panel</T>
+                    </>
+                  }
+                >
+                  <PanelRightIcon />
+                </SharedTooltipTrigger>
+              ) : null}
               {pillActions}
               <SharedTooltipTrigger
                 render={

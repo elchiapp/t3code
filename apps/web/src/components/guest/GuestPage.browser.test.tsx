@@ -1,19 +1,17 @@
-import { clientAttestation } from "@t3tools/client-runtime/attestation";
+import { clientAttestation, unavailableAttestation } from "@t3tools/client-runtime/attestation";
+import { GuestShareId, MessageId, RunId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   GUEST_COMMAND_OUTPUT_ROUTE,
   GUEST_HISTORY_ROUTE,
   GUEST_RENDER_ROUTE,
-  GuestShareId,
-  GuestStreamEvent,
-  MessageId,
+} from "@t3tools/contracts/guestShare";
+import { GuestStreamEvent, type GuestShareView } from "@t3tools/contracts/guestStream";
+import {
   OrchestrationV2ThreadHistoryPage,
-  ProviderDriverKind,
-  RunId,
-  TurnItemId,
-  type GuestShareView,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -25,35 +23,26 @@ import { act, render } from "../../../test/render";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { GuestPage } from "./GuestPage";
 
-const gate = vi.hoisted(() => ({ allowed: true }));
-vi.mock("../../attestation/useOriginAttestation", () => ({
-  useOriginAttestation: () => ({
-    canSend: gate.allowed,
-    isCurrent: () => gate.allowed,
-    authorize: async () => gate.allowed,
-    retry: () => {},
-    status: {
-      origin: "http://fixture.example",
-      phase: gate.allowed ? "verified" : "failed",
-      message: "Fixture verification",
-      verifiedAt: null,
-      expiresAt: null,
-      checks: {},
-    },
-  }),
-}));
 function verificationFixture(allowed = true): Disposable {
-  const previous = gate.allowed;
-  gate.allowed = allowed;
-  const spy = vi.spyOn(clientAttestation, "authorize").mockImplementation(async () => {
-    if (!gate.allowed) throw new Error("Verification failed");
-  });
-  return {
-    [Symbol.dispose]() {
-      gate.allowed = previous;
-      spy.mockRestore();
-    },
-  };
+  const status = unavailableAttestation(window.location.origin, "Fixture verification");
+  const result = { ...status, phase: allowed ? ("verified" as const) : ("failed" as const) };
+  const handles = new DisposableStack();
+  handles.use(vi.spyOn(clientAttestation, "subscribe").mockReturnValue(() => {}));
+  handles.use(vi.spyOn(clientAttestation, "get").mockReturnValue(result));
+  handles.use(vi.spyOn(clientAttestation, "canProceed").mockReturnValue(allowed));
+  handles.use(
+    vi.spyOn(clientAttestation, "authorizeWithOverride").mockResolvedValue({
+      status: result,
+      allowed,
+      requiresOverride: false,
+    }),
+  );
+  handles.use(
+    vi.spyOn(clientAttestation, "authorize").mockImplementation(async () => {
+      if (!allowed) throw new Error("Verification failed");
+    }),
+  );
+  return handles;
 }
 
 const SHARE_ID = "share-1";
@@ -139,6 +128,17 @@ const items: ReadonlyArray<OrchestrationV2TurnItem> = [
     output: { htmlRender: { attachmentId: "thread-a-1", title: "Chart", height: 200 } },
   },
   reply("reply", 3, "All checks pass."),
+  // T3 Code sends this itself when a usage limit resets.
+  {
+    ...itemBase("resume", 4),
+    type: "user_message",
+    createdBy: "agent",
+    creationSource: "server",
+    messageId: MessageId.make("resume"),
+    inputIntent: "turn_start",
+    text: "Continue where you left off.",
+    attachments: [],
+  },
 ];
 
 const view: GuestShareView = {
@@ -257,6 +257,14 @@ describe("GuestPage", () => {
     await using screen = await render(<GuestPage />, { container });
 
     await expect.element(screen.getByText("All checks pass.")).toBeVisible();
+    // Screen readers name who wrote each message: the owner, the agent, then T3 Code itself.
+    await expect.element(screen.getByText("Continue where you left off.")).toBeInTheDocument();
+    expect(
+      screen
+        .getByRole("heading", { level: 3 })
+        .elements()
+        .map((heading) => heading.textContent),
+    ).toEqual(["Owner", "T3 Code", "T3 Code"]);
     // A finished turn folds its work, as it does for the owner; the command is inside.
     await userEvent.click(screen.getByRole("button", { name: /Worked for/ }));
     await expect.element(screen.getByText("vp run check:changed")).toBeVisible();

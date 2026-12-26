@@ -1,7 +1,7 @@
 import { defaultThreadHost } from "../threads/default-thread-host";
 import { msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 const PROMPT_LINK_PARAM_KEYS = ["prompt", "repo", "pr", "provider", "model"] as const;
 
@@ -34,7 +34,7 @@ export function promptLinkNotice(
     readonly modelUnavailable?: boolean;
     readonly pullRequestUnavailable?: number | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   return [
     input.hiddenCharacters > 0

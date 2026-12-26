@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useEnvironmentHttpBaseUrl } from "../state/environments";
 import { useOriginAttestation } from "./useOriginAttestation";
 export function useAttestation(

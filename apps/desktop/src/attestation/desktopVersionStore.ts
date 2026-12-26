@@ -1,7 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Approval metadata uses an owner-only atomic file shared with the device-local inference guard.
+/* oxlint-disable effecttsgo/node-builtin-import -- Approval metadata uses an owner-only atomic file shared with the device-local inference guard. */
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import { DeviceVersionDecisionRecord } from "@t3tools/contracts";
+import { DeviceVersionDecisionRecord } from "@t3tools/contracts/attestation";
 import * as Schema from "effect/Schema";
 
 const decode = Schema.decodeUnknownSync(

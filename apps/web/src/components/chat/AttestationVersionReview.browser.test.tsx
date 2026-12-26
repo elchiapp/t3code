@@ -1,4 +1,4 @@
-import type { AttestationVersionReview as Review } from "@t3tools/contracts";
+import type { AttestationVersionReview as Review } from "@t3tools/contracts/attestation";
 import {
   clientAttestation,
   registerDeviceVersionOperations,

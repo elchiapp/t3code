@@ -1,7 +1,10 @@
 import { msg, T, useGT as useAttestationCopy } from "gt-react-native";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Linking, Pressable, View } from "react-native";
-import type { AttestationVersionReview as Review, DeviceSharingStatus } from "@t3tools/contracts";
+import type {
+  AttestationVersionReview as Review,
+  DeviceSharingStatus,
+} from "@t3tools/contracts/attestation";
 import {
   canReviewAttestationVersions,
   clientAttestation,
@@ -14,7 +17,7 @@ import {
 } from "@t3tools/client-runtime/attestation";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import { m as resolveAttestationCopy } from "../../i18n/messages";
+import { mSource as resolveAttestationCopy } from "gt-react-native";
 
 function reviewNeedsRefresh(expiresAt: number): boolean {
   return expiresAt <= Date.now() + 5_000;

@@ -1,9 +1,5 @@
-import {
-  CommandId,
-  EnvironmentId,
-  ThreadId,
-  type OrchestrationV2TitleGenerationFailure,
-} from "@t3tools/contracts";
+import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TitleGenerationFailure } from "@t3tools/contracts/orchestrationV2";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -24,7 +20,11 @@ vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) 
     }) as never,
 }));
 vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
-  useThreadActionMenu: () => ({ openMenu, closeMenu: () => {}, readMenu: () => null }),
+  useThreadActionMenu: ({ threadRef }) => ({
+    openMenu: () => openMenu(threadRef?.threadId),
+    closeMenu: () => {},
+    readMenu: () => null,
+  }),
 }));
 
 import { render } from "../../../test/render";
@@ -47,8 +47,9 @@ function header(
         activeThreadTitle={title}
         isServerThread
         activeProject={null}
-        parentThreadLink={null}
-        onOpenThread={() => {}}
+        originTitle={null}
+        originDescription={null}
+        onOpenOrigin={() => {}}
         rightPanelOpen={false}
         onNewThreadInProject={() => {}}
       />
@@ -153,4 +154,33 @@ it("keeps a failed retry visible as a failure", async () => {
   await expect.element(page.getByText("The title could not be regenerated.")).toBeVisible();
   await expect.element(page.getByText(failure.message)).toBeVisible();
   await expect.element(page.getByText(/Review the pending/)).not.toBeInTheDocument();
+});
+
+it("does not open the current thread's menu when the parent is right-clicked", async () => {
+  openMenu.mockClear();
+  await using screen = await render(
+    <ChatHeader
+      activeThreadEnvironmentId={EnvironmentId.make("environment")}
+      activeThreadId={ThreadId.make("thread")}
+      activeThreadTitle="Child thread"
+      isServerThread
+      activeProject={null}
+      originTitle="Parent thread"
+      originDescription="Open parent thread: Parent thread"
+      onOpenOrigin={() => {}}
+      originThreadEnvironmentId={EnvironmentId.make("environment")}
+      originThreadId={ThreadId.make("parent")}
+      rightPanelOpen={false}
+    />,
+  );
+  await screen
+    .getByRole("button", { name: "Open parent thread: Parent thread" })
+    .click({ button: "right" });
+  expect(openMenu).not.toHaveBeenCalledWith("thread");
+  expect(openMenu).toHaveBeenLastCalledWith("parent");
+
+  await screen
+    .getByRole("button", { name: "Thread actions for Child thread" })
+    .click({ button: "right" });
+  expect(openMenu).toHaveBeenLastCalledWith("thread");
 });

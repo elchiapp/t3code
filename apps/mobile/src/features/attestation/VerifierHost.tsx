@@ -1,5 +1,5 @@
 import { msg } from "gt-react-native";
-import { m } from "../../i18n/messages";
+import { mSource as m } from "gt-react-native";
 import "./confirmation";
 import { useEffect, useRef, useState } from "react";
 import { View } from "react-native";
@@ -19,7 +19,7 @@ import {
 } from "@t3tools/client-runtime/attestation";
 import type { DeviceVersionOperations } from "@t3tools/client-runtime/attestation";
 import * as Schema from "effect/Schema";
-import { AttestationVersionReview } from "@t3tools/contracts";
+import { AttestationVersionReview } from "@t3tools/contracts/attestation";
 import { createMobileDeviceVerifier } from "./deviceVerifier";
 import {
   pairedDeviceKeys,
@@ -32,7 +32,7 @@ import { mobileVersionStore } from "./versionStore";
 import { googleFirmwareEvidence } from "./firmwareMetadata";
 import { installVerifierRecovery } from "./hostLifecycle";
 import { probeNativeTransport } from "./transportProbe";
-import type { AttestationRequest, AttestationStatus } from "@t3tools/contracts";
+import type { AttestationRequest, AttestationStatus } from "@t3tools/contracts/attestation";
 
 interface WorkerReply {
   readonly id?: number;

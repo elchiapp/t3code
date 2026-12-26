@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import { clientAttestation, normalizeAttestationOrigin } from "@t3tools/client-runtime/attestation";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";

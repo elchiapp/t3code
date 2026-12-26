@@ -1,4 +1,4 @@
-import type { AttestationStatus } from "@t3tools/contracts";
+import type { AttestationStatus } from "@t3tools/contracts/attestation";
 
 export const missingAttestation = (state?: string) =>
   state === "not_offered" || state === "not_configured";

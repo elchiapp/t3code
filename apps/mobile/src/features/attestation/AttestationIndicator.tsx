@@ -2,7 +2,7 @@ import { T, useGT as useAttestationCopy } from "gt-react-native";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useFocusEffect } from "@react-navigation/native";
 import { Pressable, ScrollView, View } from "react-native";
-import type { AttestationStatus } from "@t3tools/contracts";
+import type { AttestationStatus } from "@t3tools/contracts/attestation";
 import {
   attestationReport,
   canReviewAttestationVersions,

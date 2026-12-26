@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This native boundary owns only the bundled verifier process.
+/* oxlint-disable effecttsgo/node-builtin-import -- This native boundary owns only the bundled verifier process. */
 /* oxlint-disable t3code/no-global-process-runtime -- This OS adapter verifies file ownership and builds a whitelisted child environment. */
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

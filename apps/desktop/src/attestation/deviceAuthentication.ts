@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Native approval uses only bundled OS-auth helpers and the system Polkit agent.
+/* oxlint-disable effecttsgo/node-builtin-import -- Native approval uses only bundled OS-auth helpers and the system Polkit agent. */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 

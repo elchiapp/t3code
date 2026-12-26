@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vite-plus/test";
-import type { AttestationStatus } from "@t3tools/contracts";
+import type { AttestationStatus } from "@t3tools/contracts/attestation";
 import { attestationReport } from "./report.ts";
 const origin = "https://vm.example:8446";
 const complete = (): AttestationStatus => ({

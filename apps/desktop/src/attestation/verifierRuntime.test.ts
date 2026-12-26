@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests use private temporary installation fixtures.
+/* oxlint-disable effecttsgo/node-builtin-import -- Tests use private temporary installation fixtures. */
 import { expect, it, vi } from "vite-plus/test";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

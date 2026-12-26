@@ -1,6 +1,6 @@
 import * as SecureStore from "expo-secure-store";
 import * as Schema from "effect/Schema";
-import { DeviceVersionDecisionRecord } from "@t3tools/contracts";
+import { DeviceVersionDecisionRecord } from "@t3tools/contracts/attestation";
 
 const key = "t3-attested-version-decisions-v1";
 const decode = Schema.decodeUnknownSync(

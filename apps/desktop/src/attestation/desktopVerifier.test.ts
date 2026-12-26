@@ -1,3 +1,4 @@
+import "../i18n/messages.ts";
 import { describe, expect, it } from "vite-plus/test";
 import { createCertificateVerifier, createDesktopVerifier } from "./desktopVerifier.ts";
 import { ClientAttestationGate, attestationReport } from "@t3tools/client-runtime/attestation";

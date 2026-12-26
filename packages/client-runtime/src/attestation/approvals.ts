@@ -1,5 +1,8 @@
-import type { AttestationVersionReview, DeviceVersionDecisionRecord } from "@t3tools/contracts";
-export type { DeviceVersionDecisionRecord } from "@t3tools/contracts";
+import type {
+  AttestationVersionReview,
+  DeviceVersionDecisionRecord,
+} from "@t3tools/contracts/attestation";
+export type { DeviceVersionDecisionRecord } from "@t3tools/contracts/attestation";
 
 export interface DeviceApprovalOperations {
   readonly review: (origin: string) => Promise<ReadonlyArray<AttestationVersionReview>>;

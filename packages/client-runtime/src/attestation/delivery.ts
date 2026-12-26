@@ -1,5 +1,5 @@
-import type { DeviceSharingStatus } from "@t3tools/contracts";
-import { WS_METHODS } from "@t3tools/contracts";
+import type { DeviceSharingStatus } from "@t3tools/contracts/attestation";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import type { RpcSession } from "../rpc/session.ts";

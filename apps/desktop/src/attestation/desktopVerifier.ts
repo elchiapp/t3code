@@ -1,4 +1,4 @@
-import type { AttestationRequest, AttestationStatus } from "@t3tools/contracts";
+import type { AttestationRequest, AttestationStatus } from "@t3tools/contracts/attestation";
 import * as Schema from "effect/Schema";
 
 const Check = Schema.Struct({ state: Schema.String, detail: Schema.optionalKey(Schema.String) });

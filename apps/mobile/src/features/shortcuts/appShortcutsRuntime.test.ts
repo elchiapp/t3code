@@ -323,7 +323,7 @@ describe("installAppShortcuts", () => {
     const navigate = vi.fn();
     const dispose = installAppShortcuts(navigate);
 
-    expect(quickActionsState.setItems).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(quickActionsState.setItems).toHaveBeenCalledTimes(1));
     expect(quickActionsState.setItems).toHaveBeenLastCalledWith([
       expect.objectContaining({ id: "new-scratch", params: { href: "/new/scratch" } }),
       expect.objectContaining({
@@ -333,7 +333,7 @@ describe("installAppShortcuts", () => {
     ]);
 
     republishAppShortcuts();
-    expect(quickActionsState.setItems).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(quickActionsState.setItems).toHaveBeenCalledTimes(2));
 
     await flushReady();
     expect(navigate).toHaveBeenCalledWith("/new/scratch?dictate=1");

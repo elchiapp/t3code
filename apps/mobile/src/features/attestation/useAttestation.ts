@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import * as Option from "effect/Option";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   clientAttestation,
   normalizeAttestationOrigin,

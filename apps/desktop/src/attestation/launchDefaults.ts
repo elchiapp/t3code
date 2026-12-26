@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Bootstrap validates the native host's filesystem path before the Effect runtime starts.
+/* oxlint-disable effecttsgo/node-builtin-import -- Bootstrap validates the native host's filesystem path before the Effect runtime starts. */
 import * as NodePath from "node:path";
 
 export function applyAttestedLaunchDefaults(

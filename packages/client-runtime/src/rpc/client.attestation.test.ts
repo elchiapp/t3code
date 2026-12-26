@@ -1,11 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import {
-  CommandId,
-  EnvironmentId,
-  ORCHESTRATION_V2_WS_METHODS,
-  ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";

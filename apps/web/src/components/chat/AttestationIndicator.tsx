@@ -1,5 +1,5 @@
 import { T, useGT as useAttestationCopy } from "gt-react";
-import type { AttestationStatus } from "@t3tools/contracts";
+import type { AttestationStatus } from "@t3tools/contracts/attestation";
 import { ChevronRightIcon } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {

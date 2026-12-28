@@ -265,11 +265,19 @@ export function PreviewView({
   }, [serverToolbarShown]);
   const [serverControl, setServerControl] = useState<{
     readonly tabId: string;
+    readonly canOperate: boolean;
     readonly controller: PreviewStreamControl["controller"];
   } | null>(null);
-  const activeServerController =
-    isServerTab && serverControl?.tabId === runtimeTabId ? serverControl.controller : null;
+  const activeServerControl =
+    isServerTab && serverControl?.tabId === runtimeTabId ? serverControl : null;
+  const activeServerController = activeServerControl?.controller ?? null;
+  const canTakeServerControl = Boolean(
+    activeServerControl?.canOperate &&
+    activeServerControl.controller !== "you" &&
+    activeServerControl.controller !== "another-viewer",
+  );
   const serverInputDisabled = isServerTab && activeServerController !== "you";
+  const serverUrlInputDisabled = serverInputDisabled && !canTakeServerControl;
   const [serverStreamSettledTabId, setServerStreamSettledTabId] = useState<string | null>(null);
   // A desktop page that mounted before its tab went headless leaves its stale state here.
   const desktopOverlay =
@@ -937,6 +945,7 @@ export function PreviewView({
           handleForward();
           return;
         case "focus-url":
+          if (canTakeServerControl) serverSurfaceRef.current?.takeControl();
           urlInputRef.current?.focus();
           return;
         case "zoom-in":
@@ -1036,7 +1045,7 @@ export function PreviewView({
         canGoBack={canGoBack && !serverInputDisabled}
         canGoForward={canGoForward && !serverInputDisabled}
         refreshDisabled={refreshDisabled || serverInputDisabled}
-        inputDisabled={serverInputDisabled}
+        inputDisabled={serverUrlInputDisabled}
         urlInputRef={urlInputRef}
         onBack={handleBack}
         onForward={handleForward}
@@ -1106,7 +1115,7 @@ export function PreviewView({
         {runtimeTabId && snapshot && isServerTab ? (
           <>
             {viewport._tag !== "fill" && !showEmptyState && !isUnreachable ? (
-              <div className="absolute inset-x-0 top-0 z-10">
+              <div className="absolute inset-x-0 top-0 z-10" data-preview-no-auto-control="">
                 <BrowserDeviceToolbar
                   setting={viewport}
                   width={serverToolbarWidth}
@@ -1145,7 +1154,13 @@ export function PreviewView({
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
                 onControl={(control) =>
                   setServerControl(
-                    control ? { tabId: runtimeTabId, controller: control.controller } : null,
+                    control
+                      ? {
+                          tabId: runtimeTabId,
+                          canOperate: control.canOperate,
+                          controller: control.controller,
+                        }
+                      : null,
                   )
                 }
                 onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "panel")}

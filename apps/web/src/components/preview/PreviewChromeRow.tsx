@@ -210,6 +210,7 @@ export function PreviewChromeRow({
                       onClick={onOpenInBrowser}
                       aria-label={gt`Open in system browser`}
                       type="button"
+                      data-preview-no-auto-control=""
                     />
                   }
                   label={
@@ -287,6 +288,7 @@ export function PreviewChromeRow({
                 aria-pressed={pictureInPicture ? "true" : "false"}
                 type="button"
                 disabled={pictureInPictureDisabled}
+                data-preview-no-auto-control=""
               />
             }
             label={pictureInPicture ? gt`Close floating preview` : gt`Float preview over chat`}

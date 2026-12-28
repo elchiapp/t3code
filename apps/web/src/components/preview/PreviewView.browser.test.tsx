@@ -330,12 +330,28 @@ describe("PreviewView", () => {
     expect(
       screen.container.querySelector("[data-preview-view]")?.getAttribute("data-agent-controlled"),
     ).toBe("true");
+    // Address bar remains clickable/focusable when the viewer can take control from the agent.
+    expect(
+      screen.container.querySelector<HTMLInputElement>("[data-preview-url-input]")?.disabled,
+    ).toBe(false);
+
+    await act(() =>
+      mocks.onServerControl?.({
+        canOperate: true,
+        controller: "another-viewer",
+        generation: 2,
+        dialog: null,
+      }),
+    );
+    expect(
+      screen.container.querySelector<HTMLInputElement>("[data-preview-url-input]")?.disabled,
+    ).toBe(true);
 
     await act(() =>
       mocks.onServerControl?.({
         canOperate: true,
         controller: "you",
-        generation: 2,
+        generation: 3,
         dialog: null,
       }),
     );
@@ -343,5 +359,8 @@ describe("PreviewView", () => {
     expect(
       screen.container.querySelector("[data-preview-view]")?.getAttribute("data-agent-controlled"),
     ).toBeNull();
+    expect(
+      screen.container.querySelector<HTMLInputElement>("[data-preview-url-input]")?.disabled,
+    ).toBe(false);
   });
 });

@@ -28,4 +28,4 @@ Agents can open tabs, navigate, click, type, inspect accessibility snapshots, an
 
 - Toggle **Settings → Browser → Agent browser access** (per environment or project override; takes effect when the next agent session starts).
 - **Floating preview**: By default, agent-opened tabs float over chat, and closing the right panel floats its browser tab (**Settings → Browser → Auto-show floating preview**). Turn this off to open agent tabs in the right panel instead and to close the panel without a float.
-- **Take control**: Click **Take control** before interacting with an agent's tab, and release control when you want the agent to resume.
+- **Take control**: Click inside an agent's streamed tab to take control, and click outside (or press `Shift+Escape`) to return control to the agent (on mobile, use **Take control** and **Release control** in the tab menu).

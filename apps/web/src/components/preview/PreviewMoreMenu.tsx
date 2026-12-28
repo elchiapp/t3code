@@ -62,7 +62,13 @@ const MenuTriggerButton = () => {
       render={
         <MenuTrigger
           render={
-            <Button variant="ghost" size="icon-xs" type="button" aria-label={gt`Preview menu`} />
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              type="button"
+              aria-label={gt`Preview menu`}
+              data-preview-no-auto-control=""
+            />
           }
         />
       }

@@ -53,6 +53,7 @@ export interface ServerBrowserHandle {
   readonly reload: (options?: { readonly ignoreCache?: boolean }) => void;
   readonly stopLoading: () => void;
   readonly viewport: (setting: PreviewViewportSetting) => void;
+  readonly takeControl: () => void;
   readonly canvas: () => HTMLCanvasElement | null;
 }
 
@@ -208,6 +209,47 @@ function isInsideControlBoundary(surface: HTMLElement, target: EventTarget | nul
   return false;
 }
 
+function isInsideTakeControlBoundary(surface: HTMLElement, target: EventTarget | null): boolean {
+  if (!target || typeof target !== "object" || !("nodeType" in target)) return false;
+  const node = target as Node;
+  const element = node instanceof Element ? node : node.parentElement;
+  if (element?.closest("[data-preview-no-auto-control]") !== null) return false;
+  if (surface.contains(node)) return true;
+  const previewView = surface.closest<HTMLElement>("[data-preview-view]");
+  return previewView !== null && previewView.contains(node);
+}
+
+function shouldFocusCanvasOnTake(
+  canvas: HTMLCanvasElement | null,
+  target: EventTarget | null,
+): boolean {
+  if (target === canvas) return true;
+  if (!target || typeof target !== "object" || !("nodeType" in target)) return false;
+  const node = target as Node;
+  const element = node instanceof Element ? node : node.parentElement;
+  return element?.closest("[data-preview-control-bar]") !== null;
+}
+
+function blurOutsideFocus(surface: HTMLElement, doc: Document) {
+  const active = doc.activeElement;
+  if (
+    active &&
+    active !== doc.body &&
+    active !== doc.documentElement &&
+    !isInsideControlBoundary(surface, active) &&
+    "blur" in active &&
+    typeof active.blur === "function"
+  ) {
+    (active as HTMLElement).blur();
+  }
+}
+
+function canTakePreviewControl(control: PreviewStreamControl | null): boolean {
+  return Boolean(
+    control?.canOperate && control.controller !== "you" && control.controller !== "another-viewer",
+  );
+}
+
 export function ServerBrowserSurface(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: string;
@@ -256,6 +298,10 @@ export function ServerBrowserSurface(props: {
   const hasFrameRef = useRef(false);
   const controlRef = useRef<PreviewStreamControl | null>(null);
   const releaseRequestedGenerationRef = useRef<number | null>(null);
+  const takeRequestedGenerationRef = useRef<number | null>(null);
+  const cancelPendingTakeRef = useRef(false);
+  const reclaimAfterReleaseRef = useRef(false);
+  const pendingCanvasFocusRef = useRef(false);
   // Persists across reconnects so an open dialog keeps its draft only for the same instance.
   const dialogIdentityRef = useRef<DialogIdentity | null>(null);
   const [control, setControl] = useState<PreviewStreamControl | null>(null);
@@ -407,15 +453,39 @@ export function ServerBrowserSurface(props: {
     releaseHeldKeys();
   };
 
+  const resetControlHandoff = () => {
+    releaseRequestedGenerationRef.current = null;
+    takeRequestedGenerationRef.current = null;
+    cancelPendingTakeRef.current = false;
+    reclaimAfterReleaseRef.current = false;
+    pendingCanvasFocusRef.current = false;
+  };
+  const onResetControlHandoff = useEffectEvent(resetControlHandoff);
+
   const releaseControl = () => {
     const current = controlRef.current;
     if (current?.controller !== "you") return;
     if (releaseRequestedGenerationRef.current === current.generation) return;
     releaseRequestedGenerationRef.current = current.generation;
+    takeRequestedGenerationRef.current = null;
+    cancelPendingTakeRef.current = false;
+    reclaimAfterReleaseRef.current = false;
+    pendingCanvasFocusRef.current = false;
     releaseHeldInput();
     send({ type: "releaseControl" });
   };
   const onReleaseControl = useEffectEvent(releaseControl);
+
+  const takeControl = (options?: { readonly focusCanvas?: boolean }) => {
+    const current = controlRef.current;
+    if (!canTakePreviewControl(current) || !current) return;
+    cancelPendingTakeRef.current = false;
+    if (options?.focusCanvas) pendingCanvasFocusRef.current = true;
+    if (takeRequestedGenerationRef.current === current.generation) return;
+    takeRequestedGenerationRef.current = current.generation;
+    send({ type: "takeControl" });
+  };
+  const onTakeControl = useEffectEvent(takeControl);
 
   const scheduleFlush = () => {
     if (inputFrameRef.current === null) inputFrameRef.current = requestAnimationFrame(flushInput);
@@ -485,9 +555,10 @@ export function ServerBrowserSurface(props: {
         send({ type: "reload", ...(options?.ignoreCache ? { ignoreCache: true } : {}) }),
       stopLoading: () => send({ type: "stopLoading" }),
       viewport: (setting) => send({ type: "viewport", setting }),
+      takeControl: () => takeControl(),
       canvas: () => (!pdfUrl && hasFrameRef.current ? canvasRef.current : null),
     }),
-    [pdfUrl, send],
+    [pdfUrl, send, takeControl],
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the canvas container's size, sends resizes to the stream and updates the frame cap
@@ -643,14 +714,35 @@ export function ServerBrowserSurface(props: {
           }
           if (next.controller !== "you") {
             releaseRequestedGenerationRef.current = null;
+            if (previous?.controller === "you" || previous?.generation !== next.generation) {
+              takeRequestedGenerationRef.current = null;
+            }
+            cancelPendingTakeRef.current = false;
             setSelectMenu(null);
             clearInput();
+            if (reclaimAfterReleaseRef.current) {
+              reclaimAfterReleaseRef.current = false;
+              if (canTakePreviewControl(next)) {
+                onTakeControl();
+              } else {
+                pendingCanvasFocusRef.current = false;
+              }
+            }
           } else if (previous?.controller !== "you") {
             releaseRequestedGenerationRef.current = null;
-            const size = sizeRef.current;
-            if (followSize && size) client.send({ type: "resize", ...size });
+            takeRequestedGenerationRef.current = null;
+            reclaimAfterReleaseRef.current = false;
+            if (cancelPendingTakeRef.current) {
+              cancelPendingTakeRef.current = false;
+              pendingCanvasFocusRef.current = false;
+              onReleaseControl();
+            } else {
+              const size = sizeRef.current;
+              if (followSize && size) client.send({ type: "resize", ...size });
+            }
           } else if (previous.generation !== next.generation) {
             releaseRequestedGenerationRef.current = null;
+            takeRequestedGenerationRef.current = null;
           }
         },
         onConnectedChange: (connected) => {
@@ -661,7 +753,7 @@ export function ServerBrowserSurface(props: {
           }
           syncNoFrameTimer(true);
           setFileChooser(null);
-          releaseRequestedGenerationRef.current = null;
+          onResetControlHandoff();
           controlRef.current = null;
           setControl(null);
           controlChanged(null);
@@ -691,7 +783,7 @@ export function ServerBrowserSurface(props: {
       if (refreshTimer !== null) clearTimeout(refreshTimer);
       client.stop();
       if (clientRef.current === client) clientRef.current = null;
-      releaseRequestedGenerationRef.current = null;
+      onResetControlHandoff();
       controlRef.current = null;
       setControl(null);
       controlChanged(null);
@@ -742,15 +834,74 @@ export function ServerBrowserSurface(props: {
     return () => canvas.removeEventListener("wheel", onWheel);
   }, [pagePoint, queueWheel]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- returns browser control to the agent when the user clicks or moves focus outside the browser
+  const canTakeControl = canTakePreviewControl(control);
+  const controlHandoffMode = !visible
+    ? null
+    : control?.controller === "you"
+      ? "release"
+      : canTakeControl
+        ? "take"
+        : null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands browser control over on clicks inside or outside the browser and restores page focus once control arrives
   useEffect(() => {
-    if (!visible || control?.controller !== "you") return;
+    if (!controlHandoffMode) return;
     const doc = surfaceRef.current?.ownerDocument ?? view.document;
     let disposed = false;
-    const handleOutsidePointerDown = (event: globalThis.PointerEvent) => {
+
+    if (controlHandoffMode === "take") {
+      const handlePointerDown = (event: globalThis.PointerEvent) => {
+        const surface = surfaceRef.current;
+        if (!surface) return;
+        if (isInsideTakeControlBoundary(surface, event.target)) {
+          blurOutsideFocus(surface, doc);
+          onTakeControl({
+            focusCanvas:
+              event.pointerType !== "touch" &&
+              shouldFocusCanvasOnTake(canvasRef.current, event.target),
+          });
+        } else if (takeRequestedGenerationRef.current !== null) {
+          pendingCanvasFocusRef.current = false;
+          cancelPendingTakeRef.current = true;
+        }
+      };
+      doc.addEventListener("pointerdown", handlePointerDown, true);
+      return () => {
+        disposed = true;
+        doc.removeEventListener("pointerdown", handlePointerDown, true);
+      };
+    }
+
+    if (pendingCanvasFocusRef.current) {
+      pendingCanvasFocusRef.current = false;
+      const active = doc.activeElement;
+      if (pdfUrl === null && (!active || active === doc.body || active === doc.documentElement)) {
+        inputRef.current?.focus({ preventScroll: true });
+      }
+    }
+
+    const handlePointerDown = (event: globalThis.PointerEvent) => {
       const surface = surfaceRef.current;
-      if (!surface || isInsideControlBoundary(surface, event.target)) return;
-      onReleaseControl();
+      if (!surface) return;
+      if (!isInsideControlBoundary(surface, event.target)) {
+        reclaimAfterReleaseRef.current = false;
+        pendingCanvasFocusRef.current = false;
+        onReleaseControl();
+        return;
+      }
+      if (
+        releaseRequestedGenerationRef.current !== null &&
+        isInsideTakeControlBoundary(surface, event.target)
+      ) {
+        reclaimAfterReleaseRef.current = true;
+        if (
+          event.pointerType !== "touch" &&
+          shouldFocusCanvasOnTake(canvasRef.current, event.target)
+        ) {
+          pendingCanvasFocusRef.current = true;
+          blurOutsideFocus(surface, doc);
+        }
+      }
     };
     const handleFocusIn = (event: FocusEvent) => {
       const surface = surfaceRef.current;
@@ -772,14 +923,14 @@ export function ServerBrowserSurface(props: {
         onReleaseControl();
       });
     };
-    doc.addEventListener("pointerdown", handleOutsidePointerDown, true);
+    doc.addEventListener("pointerdown", handlePointerDown, true);
     doc.addEventListener("focusin", handleFocusIn);
     return () => {
       disposed = true;
-      doc.removeEventListener("pointerdown", handleOutsidePointerDown, true);
+      doc.removeEventListener("pointerdown", handlePointerDown, true);
       doc.removeEventListener("focusin", handleFocusIn);
     };
-  }, [control?.controller, view, visible]);
+  }, [controlHandoffMode, pdfUrl, view]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the pending input animation frame when the component unmounts
   useEffect(
@@ -790,7 +941,8 @@ export function ServerBrowserSurface(props: {
   );
 
   const handlePointer = (event: PointerEvent<HTMLCanvasElement>) => {
-    if (controlRef.current?.controller !== "you") return;
+    if (controlRef.current?.controller !== "you" || releaseRequestedGenerationRef.current !== null)
+      return;
     // Thumb buttons drive this tab's history in handleMouseUp, never the page.
     if (historyDeltaOf(event.button) !== null) return;
     const { type, pointerId, clientX, clientY } = event;
@@ -870,6 +1022,7 @@ export function ServerBrowserSurface(props: {
     }
     const previous = mouseButtonsRef.current;
     if ((cancelled || type === "pointerup") && previous === 0) return;
+    if (type === "pointermove" && previous === 0 && (event.buttons & 7) !== 0) return;
     if (cancelled || type === "pointerup")
       mouseButtonsRef.current = cancelled ? 0 : event.buttons & 7;
     const point = pagePoint(
@@ -1105,18 +1258,6 @@ export function ServerBrowserSurface(props: {
           ) : null}
           <span className="truncate">{previewStreamControlLabel(control, resolve)}</span>
         </span>
-        {control?.canOperate ? (
-          <Button
-            variant="outline"
-            size="xs"
-            disabled={control.controller === "another-viewer"}
-            onClick={() =>
-              control.controller === "you" ? releaseControl() : send({ type: "takeControl" })
-            }
-          >
-            {control.controller === "you" ? <T>Release control</T> : <T>Take control</T>}
-          </Button>
-        ) : null}
       </div>
       <div className="relative min-h-0 flex-1">
         {pdfUrl ? (
@@ -1332,11 +1473,11 @@ export function ServerBrowserSurface(props: {
                   </Button>
                 </div>
               </>
-            ) : (
+            ) : canTakeControl ? (
               <p className="text-xs text-muted-foreground">
-                <T>Take control to respond.</T>
+                <T>Click to take control and respond.</T>
               </p>
-            )}
+            ) : null}
           </div>
         ) : null}
       </div>

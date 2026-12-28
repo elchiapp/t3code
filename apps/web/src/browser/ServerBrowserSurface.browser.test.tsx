@@ -544,7 +544,7 @@ describe("ServerBrowserSurface frame cap", () => {
 });
 
 describe("ServerBrowserSurface control handoff", () => {
-  it("returns control to the agent when clicking or focusing outside the browser, but keeps control inside browser chrome and popups", async () => {
+  it("takes control on clicking inside, returns control on clicking or focusing outside, and omits the control button", async () => {
     setup();
     const container = document.createElement("div");
     container.style.cssText = "width: 600px; height: 400px; display: flex;";
@@ -556,6 +556,9 @@ describe("ServerBrowserSurface control handoff", () => {
         </div>
         <div data-preview-view="" className="flex w-96 flex-col">
           <button type="button">Browser chrome button</button>
+          <button type="button" data-preview-no-auto-control="">
+            Passive chrome button
+          </button>
           <ServerBrowserSurface
             environmentId={EnvironmentId.make("environment-handoff")}
             threadId="thread-handoff"
@@ -574,18 +577,49 @@ describe("ServerBrowserSurface control handoff", () => {
 
     await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalled());
     const handlers = mocks.createClient.mock.calls.at(-1)![1];
-    await act(() =>
-      handlers.onControl?.({ canOperate: true, controller: "you", generation: 1, dialog: null }),
-    );
-    mocks.sent.length = 0;
-
     const buttons = [...container.querySelectorAll("button")];
     const outsideButton = buttons.find((b) => b.textContent === "Outside chat button")!;
     const chromeButton = buttons.find((b) => b.textContent === "Browser chrome button")!;
+    const passiveChromeButton = buttons.find((b) => b.textContent === "Passive chrome button")!;
     const popupButton = buttons.find((b) => b.textContent === "Browser menu item")!;
     const outsideInput = container.querySelector<HTMLInputElement>(
       'input[aria-label="Outside composer"]',
     )!;
+    const canvas = container.querySelector("canvas")!;
+    const browserInput = container.querySelector("textarea")!;
+    const controlBar = () => container.querySelector("[data-preview-control-bar]")!;
+
+    // Start under agent control: no Take/Release control button is rendered.
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "agent", generation: 1, dialog: null }),
+    );
+    mocks.sent.length = 0;
+    expect(controlBar().getAttribute("data-preview-control-bar")).toBe("agent");
+    expect(controlBar().querySelector("button")).toBeNull();
+
+    // Clicking outside or clicking passive chrome (e.g. More/Float) does not interrupt the agent.
+    await userEvent.click(outsideButton);
+    await userEvent.click(passiveChromeButton);
+    expect(mocks.sent.filter((entry) => entry.type === "takeControl")).toEqual([]);
+
+    // Clicking the page canvas blurs the outside composer, requests control once for this generation,
+    // and focuses the page input once control is granted.
+    outsideInput.focus();
+    expect(document.activeElement).toBe(outsideInput);
+    await userEvent.click(canvas);
+    await userEvent.click(canvas);
+    expect(document.activeElement).not.toBe(outsideInput);
+    expect(mocks.sent.filter((entry) => entry.type === "takeControl")).toEqual([
+      { type: "takeControl" },
+    ]);
+
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "you", generation: 2, dialog: null }),
+    );
+    expect(controlBar().getAttribute("data-preview-control-bar")).toBe("you");
+    expect(controlBar().querySelector("button")).toBeNull();
+    expect(document.activeElement).toBe(browserInput);
+    mocks.sent.length = 0;
 
     // Clicking browser chrome or a portalled browser menu keeps control.
     await userEvent.click(chromeButton);
@@ -598,22 +632,46 @@ describe("ServerBrowserSurface control handoff", () => {
       { type: "releaseControl" },
     ]);
 
-    // Server confirms agent took back control; control bar reflects agent state.
+    // Server confirms unclaimed state; clicking browser chrome re-takes control.
     await act(() =>
-      handlers.onControl?.({ canOperate: true, controller: "agent", generation: 3, dialog: null }),
+      handlers.onControl?.({
+        canOperate: true,
+        controller: "unclaimed",
+        generation: 3,
+        dialog: null,
+      }),
     );
-    expect(
-      container
-        .querySelector("[data-preview-control-bar]")
-        ?.getAttribute("data-preview-control-bar"),
-    ).toBe("agent");
+    mocks.sent.length = 0;
+    await userEvent.click(chromeButton);
+    expect(mocks.sent.filter((entry) => entry.type === "takeControl")).toEqual([
+      { type: "takeControl" },
+    ]);
+
+    // Another viewer or read-only streams never send takeControl on click.
+    await act(() =>
+      handlers.onControl?.({
+        canOperate: true,
+        controller: "another-viewer",
+        generation: 4,
+        dialog: null,
+      }),
+    );
+    mocks.sent.length = 0;
+    await userEvent.click(canvas);
+    expect(mocks.sent.filter((entry) => entry.type === "takeControl")).toEqual([]);
+
+    await act(() =>
+      handlers.onControl?.({ canOperate: false, controller: "agent", generation: 5, dialog: null }),
+    );
+    mocks.sent.length = 0;
+    await userEvent.click(canvas);
+    expect(mocks.sent.filter((entry) => entry.type === "takeControl")).toEqual([]);
 
     // Re-taking control and moving focus outside via keyboard/programmatic focus also releases it.
     await act(() =>
-      handlers.onControl?.({ canOperate: true, controller: "you", generation: 4, dialog: null }),
+      handlers.onControl?.({ canOperate: true, controller: "you", generation: 6, dialog: null }),
     );
     mocks.sent.length = 0;
-    const browserInput = container.querySelector("textarea")!;
     browserInput.focus();
     outsideInput.focus();
     await vi.waitFor(() =>
@@ -624,13 +682,104 @@ describe("ServerBrowserSurface control handoff", () => {
 
     // Shift+Escape blurs the page input and releases control.
     await act(() =>
-      handlers.onControl?.({ canOperate: true, controller: "you", generation: 5, dialog: null }),
+      handlers.onControl?.({ canOperate: true, controller: "you", generation: 7, dialog: null }),
     );
     mocks.sent.length = 0;
     browserInput.focus();
     await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
     expect(mocks.sent.filter((entry) => entry.type === "releaseControl")).toEqual([
       { type: "releaseControl" },
+    ]);
+
+    // Clicking inside and immediately clicking outside before server ack cancels the takeover.
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "agent", generation: 8, dialog: null }),
+    );
+    mocks.sent.length = 0;
+    await userEvent.click(canvas);
+    await userEvent.click(outsideInput);
+    expect(mocks.sent.filter((entry) => entry.type === "takeControl")).toEqual([
+      { type: "takeControl" },
+    ]);
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "you", generation: 9, dialog: null }),
+    );
+    expect(mocks.sent.filter((entry) => entry.type === "releaseControl")).toEqual([
+      { type: "releaseControl" },
+    ]);
+    expect(document.activeElement).toBe(outsideInput);
+
+    // Clicking outside while in control and immediately clicking back inside reclaims after ack.
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "you", generation: 10, dialog: null }),
+    );
+    mocks.sent.length = 0;
+    await userEvent.click(outsideButton);
+    await userEvent.click(canvas);
+    expect(mocks.sent.filter((entry) => entry.type === "releaseControl")).toEqual([
+      { type: "releaseControl" },
+    ]);
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "agent", generation: 11, dialog: null }),
+    );
+    expect(mocks.sent.filter((entry) => entry.type === "takeControl")).toEqual([
+      { type: "takeControl" },
+    ]);
+
+    // Clicking an open browser dialog takes control to respond.
+    await act(() =>
+      handlers.onControl?.({
+        canOperate: true,
+        controller: "agent",
+        generation: 12,
+        dialog: { dialogId: "d1", type: "confirm", message: "Continue?", defaultValue: "" },
+      }),
+    );
+    mocks.sent.length = 0;
+    const dialog = container.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("Click to take control and respond.");
+    await userEvent.click(dialog);
+    expect(mocks.sent.filter((entry) => entry.type === "takeControl")).toEqual([
+      { type: "takeControl" },
+    ]);
+  });
+
+  it("ignores floating mini-player shell controls when taking control, but takes control on clicking the browser surface", async () => {
+    setup();
+    const container = document.createElement("div");
+    container.style.cssText = "width: 400px; height: 300px; display: flex;";
+    await using _screen = await render(
+      <section data-preview-mini-player="browser:tab-mini" className="relative flex size-full">
+        <button type="button">Mini-player close</button>
+        <ServerBrowserSurface
+          environmentId={EnvironmentId.make("environment-mini")}
+          threadId="thread-mini"
+          tabId="tab-mini"
+          visible
+          followSize={false}
+          controlPosition="bottom"
+          className="flex-1"
+        />
+      </section>,
+      { container },
+    );
+
+    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalled());
+    const handlers = mocks.createClient.mock.calls.at(-1)![1];
+    await act(() =>
+      handlers.onControl?.({ canOperate: true, controller: "agent", generation: 1, dialog: null }),
+    );
+    mocks.sent.length = 0;
+
+    const closeButton = container.querySelector("button")!;
+    const canvas = container.querySelector("canvas")!;
+
+    await userEvent.click(closeButton);
+    expect(mocks.sent.filter((entry) => entry.type === "takeControl")).toEqual([]);
+
+    await userEvent.click(canvas);
+    expect(mocks.sent.filter((entry) => entry.type === "takeControl")).toEqual([
+      { type: "takeControl" },
     ]);
   });
 });

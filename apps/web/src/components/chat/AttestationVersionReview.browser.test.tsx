@@ -220,6 +220,97 @@ it("offers a single Approve update button that approves locally and syncs to all
     await expect
       .element(screen.getByText("Approved here and syncing to your paired devices."))
       .toBeVisible();
+    // Approved details must not expose a separate manual Sync button.
+    await screen.getByText("Approved", { exact: true }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Sync to paired devices" }))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Revoke approval" })).toBeVisible();
+  } finally {
+    unregister();
+  }
+});
+
+it("refreshes paired devices before approving and shows automatic sync status without a manual sync button", async () => {
+  const sharedCalls: Array<{ reviewId: string; targets: readonly string[] }> = [];
+  let changed = 0;
+  let approved = false;
+  let peers: Array<{ label: "MacBook Pro"; id: string; code: string; ready: boolean }> = [];
+  const unregister = registerDeviceVersionOperations({
+    review: async () => [
+      {
+        ...review(approved ? "tinfoil-2" : "tinfoil-1", "inference-release"),
+        approvalState: approved ? "approved" : "required",
+      },
+    ],
+    decide: async () => "cancelled",
+    deviceSharing: async (command) => {
+      if (command.action === "share") {
+        sharedCalls.push({ reviewId: command.reviewId, targets: command.targets });
+        approved = true;
+      }
+      return { pairing: false, online: true, peers, offers: [] };
+    },
+  });
+  try {
+    await using screen = await render(
+      <AttestationVersionReview
+        origin={origin}
+        onChanged={() => {
+          changed++;
+        }}
+        components={["inference-release"]}
+        needsApproval
+      />,
+    );
+    await expect.element(screen.getByRole("button", { name: "Approve update" })).toBeVisible();
+    // Simulate a peer becoming paired before the user clicks Approve update.
+    peers = [{ label: "MacBook Pro", id: "pro111111111", code: "", ready: false }];
+    await screen.getByRole("button", { name: "Approve update" }).click();
+
+    await expect
+      .poll(() => sharedCalls)
+      .toEqual([{ reviewId: "tinfoil-1", targets: ["pro111111111"] }]);
+    expect(changed).toBe(1);
+    await expect
+      .element(screen.getByRole("button", { name: "Sync to paired devices" }))
+      .not.toBeInTheDocument();
+  } finally {
+    unregister();
+  }
+});
+
+it("shows automatic sync status on already-approved versions when paired devices exist", async () => {
+  const unregister = registerDeviceVersionOperations({
+    review: async () => [
+      {
+        ...review("tinfoil-1", "inference-release"),
+        approvalState: "approved",
+      },
+    ],
+    decide: async () => "cancelled",
+    deviceSharing: async () => ({
+      pairing: false,
+      online: true,
+      peers: [{ label: "MacBook Pro", id: "pro111111111", code: "", ready: true }],
+      offers: [],
+    }),
+  });
+  try {
+    await using screen = await render(
+      <AttestationVersionReview
+        origin={origin}
+        onChanged={() => {}}
+        components={["inference-release"]}
+        management
+      />,
+    );
+    await expect.element(screen.getByText(/Syncs automatically to:/)).toBeVisible();
+    await expect.element(screen.getByText(/MacBook Pro · pro111/)).toBeVisible();
+    await screen.getByText("Approved", { exact: true }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Sync to paired devices" }))
+      .not.toBeInTheDocument();
   } finally {
     unregister();
   }

@@ -170,24 +170,25 @@ export function VersionReview({
     if (deciding.current.size > 0) return;
     const pendingLoad = load();
     const request = generation.current;
-    try {
-      await pendingLoad;
-      if (mounted.current && generation.current === request) {
-        setErrorDetails(null);
-        if (hasLoadError.current) {
-          hasLoadError.current = false;
-          setMessage(null);
-        }
-        setBusy(false);
+    const outcome = await pendingLoad.then(
+      () => ({ ok: true as const }),
+      (cause: unknown) => ({ ok: false as const, cause }),
+    );
+    if (!mounted.current || generation.current !== request) return;
+    if (outcome.ok) {
+      setErrorDetails(null);
+      if (hasLoadError.current) {
+        hasLoadError.current = false;
+        setMessage(null);
       }
-    } catch (cause) {
-      if (mounted.current && generation.current === request) {
-        hasLoadError.current = true;
-        setMessage(attestationCopy`Couldn't check the update. Try again.`);
-        setErrorDetails(cause instanceof Error ? cause.message : "Version review is unavailable.");
-        setBusy(false);
-      }
+    } else {
+      hasLoadError.current = true;
+      setMessage(attestationCopy`Couldn't check the update. Try again.`);
+      setErrorDetails(
+        outcome.cause instanceof Error ? outcome.cause.message : "Version review is unavailable.",
+      );
     }
+    setBusy(false);
   }, [attestationCopy, load]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Opening this panel or discovering a new pending update loads fresh native review metadata without another user click.
@@ -207,7 +208,7 @@ export function VersionReview({
     });
   }, [available, refreshFromVersionChange]);
 
-  const decide = async (review: Review, action: "approve" | "revoke" | "sync") => {
+  const decide = async (review: Review, action: "approve" | "revoke") => {
     setBusy(true);
     setMessage(null);
     setErrorDetails(null);
@@ -223,47 +224,49 @@ export function VersionReview({
         }
         selected = next;
       }
-      const status =
-        action === "approve" || action === "sync"
-          ? (linked ?? (sharing ? await sharing({ action: "status" }).catch(() => null) : null))
+      const freshStatus =
+        action === "approve" && sharing
+          ? await sharing({ action: "status" }).catch(() => null)
           : null;
-      if (mounted.current && status && !linked) setLinked(status);
-      const shareTargets = status?.peers ?? [];
-      const shared = action === "sync" || (action === "approve" && shareTargets.length > 0);
+      if (mounted.current && freshStatus) setLinked(freshStatus);
+      const shareTargets = (freshStatus ?? linked)?.peers ?? [];
+      const shared = action === "approve" && shareTargets.length > 0;
       deciding.current.add(selected.id);
       if (shared) {
-        await (async () => {
-          try {
-            await shareVersion(
-              selected.id,
-              shareTargets.map((peer) => peer.id),
-            );
-            if (mounted.current) {
-              setMessage(attestationCopy`Approved here and syncing to your paired devices.`);
-              onChanged();
-              await load();
-            }
-          } catch (cause) {
-            if (mounted.current && isCancelledAuthentication(cause)) {
-              setMessage(attestationCopy`Cancelled.`);
-              await load().catch(() => {});
-              return;
-            }
-            throw cause;
+        const outcome = await shareVersion(
+          selected.id,
+          shareTargets.map((peer) => peer.id),
+        )
+          .then(
+            () => ({ ok: true as const }),
+            (cause: unknown) => ({ ok: false as const, cause }),
+          )
+          .finally(() => {
+            deciding.current.delete(selected.id);
+          });
+        if (!outcome.ok) {
+          if (mounted.current && isCancelledAuthentication(outcome.cause)) {
+            setMessage(attestationCopy`Cancelled.`);
+            await load().catch(() => {});
+            return;
           }
-        })().finally(() => {
-          deciding.current.delete(selected.id);
-        });
+          throw outcome.cause;
+        }
+        onChanged();
+        if (mounted.current) {
+          setMessage(attestationCopy`Approved here and syncing to your paired devices.`);
+          await load();
+        }
         return;
       }
       const result = await decideAttestationVersion({
         reviewId: selected.id,
-        action: action === "revoke" ? "revoke" : "approve",
+        action,
       }).finally(() => deciding.current.delete(selected.id));
+      if (result !== "cancelled") onChanged();
       if (!mounted.current) return;
       if (result === "cancelled") setMessage(attestationCopy`Cancelled.`);
       else setMessage(attestationCopy`Saved. Checking your connection…`);
-      if (result !== "cancelled") onChanged();
       await load();
     })()
       .catch(async (cause: unknown) => {
@@ -339,14 +342,6 @@ export function VersionReview({
       </Text>
       {review.approvalState === "approved" && (
         <View className="gap-2 pt-1">
-          {pairedPeers.length > 0 && review.eligible && (
-            <Button
-              size="compact"
-              label={attestationCopy`Sync to paired devices`}
-              disabled={busy}
-              onPress={() => void decide(review, "sync")}
-            />
-          )}
           <Button
             size="compact"
             label={attestationCopy`Revoke approval`}
@@ -442,24 +437,34 @@ export function VersionReview({
           {expanded.has(review.id) && details(review)}
         </View>
       ))}
-      {approved.map((review) => (
-        <View key={review.id} className="gap-2 rounded-xl border border-border p-3">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: expanded.has(review.id) }}
-            onPress={() => toggle(review.id)}
-            className="flex-row items-center justify-between gap-2"
-          >
-            <Text className="flex-1 text-sm font-semibold">
-              {reviewName(review)} · {review.version}
-            </Text>
+      {approved.length > 0 && (
+        <View className="gap-2">
+          {approved.map((review) => (
+            <View key={review.id} className="gap-2 rounded-xl border border-border p-3">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: expanded.has(review.id) }}
+                onPress={() => toggle(review.id)}
+                className="flex-row items-center justify-between gap-2"
+              >
+                <Text className="flex-1 text-sm font-semibold">
+                  {reviewName(review)} · {review.version}
+                </Text>
+                <Text className="text-xs text-foreground-muted">
+                  <T>Approved</T>
+                </Text>
+              </Pressable>
+              {expanded.has(review.id) && details(review)}
+            </View>
+          ))}
+          {!busy && !message && pending.length === 0 && pairedPeers.length > 0 && (
             <Text className="text-xs text-foreground-muted">
-              <T>Approved</T>
+              <T>Syncs automatically to:</T>{" "}
+              {pairedPeers.map((peer) => `${peer.label} · ${peer.id.slice(0, 6)}`).join(", ")}
             </Text>
-          </Pressable>
-          {expanded.has(review.id) && details(review)}
+          )}
         </View>
-      ))}
+      )}
       {errorDetails && (
         <View className="gap-2">
           <Pressable accessibilityRole="button" onPress={() => toggle("error")}>

@@ -28,6 +28,7 @@ function fixture(label: ApprovalLabel) {
     ms = 1_000_000;
   let different = false,
     deny = false,
+    failNextWrite = false,
     versionSuffix = "199";
   function review(component: Review["component"]): Review {
     const vm = component === "vm-firmware";
@@ -55,6 +56,10 @@ function fixture(label: ApprovalLabel) {
   const ops = {
     read: async () => entries,
     write: async (v: readonly Decision[]) => {
+      if (failNextWrite) {
+        failNextWrite = false;
+        throw new Error("transient write failure");
+      }
       entries = v;
       writes++;
     },
@@ -137,6 +142,9 @@ function fixture(label: ApprovalLabel) {
     },
     cancel: () => {
       deny = true;
+    },
+    failNextWriteOnce: () => {
+      failNextWrite = true;
     },
     expire: () => {
       ms += 30 * 24 * 60 * 60 * 1000 + 1;
@@ -328,6 +336,40 @@ it("rejects altered, expired, wrong-policy or wrong-recipient delivery and chang
     expect(b.writes()).toBe(0);
   }
 });
+it("retries a synced approval ticket after a transient save failure instead of marking it consumed", async () => {
+  const pro = fixture("MacBook Pro"),
+    air = fixture("MacBook Air");
+  await pair(pro, air);
+  await pro.share();
+  const frame = await pro.exchange();
+  const parsed = JSON.parse(frame) as {
+    scope: string;
+    key: string;
+    label: string;
+    tickets: Array<{ body: string; signature: string }>;
+  };
+  const cachedFrame = JSON.stringify({
+    scope: parsed.scope,
+    key: parsed.key,
+    label: parsed.label,
+    discover: false,
+    requests: [],
+    tickets: parsed.tickets,
+  });
+
+  // First offline delivery fails transiently during local write.
+  air.advance(60_000);
+  air.failNextWriteOnce();
+  await air.exchange(cachedFrame);
+  expect(air.writes()).toBe(0);
+
+  // After the mismatch cooldown elapses, the same ticket is still eligible and applies cleanly.
+  air.advance(61_000);
+  await air.exchange(cachedFrame);
+  expect(air.writes()).toBe(1);
+  expect(air.entries()[0]?.version).toBe("v0.0.199");
+});
+
 it("does not advertise a device before opt-in or to the wrong server", async () => {
   const d = fixture("iPad");
   expect(await d.exchange()).toBeUndefined();

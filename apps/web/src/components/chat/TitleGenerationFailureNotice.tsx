@@ -14,6 +14,15 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { useOriginAttestation } from "../../attestation/useOriginAttestation";
 import { useEnvironmentHttpBaseUrl } from "../../state/environments";
 import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { AttestationVersionReview } from "./AttestationVersionReview";
 
@@ -46,13 +55,14 @@ export function TitleGenerationFailureNotice({
     | {
         readonly origin: string;
         readonly vmOrigin?: string | undefined;
+        readonly checking?: boolean | undefined;
         readonly recheck?: (() => void) | undefined;
       }
     | undefined;
 }) {
   const attestationCopy = useAttestationCopy();
   const [open, setOpen] = useState(false);
-  const [hasPairedPeer, setHasPairedPeer] = useState(false);
+  const [pairedPeerState, setPairedPeerState] = useState<"idle" | "paired" | "unpaired">("idle");
   const sharing = useSyncExternalStore(
     subscribeDeviceVersionOperations,
     deviceSharing,
@@ -72,10 +82,10 @@ export function TitleGenerationFailureNotice({
       try {
         const status = await sharing({ action: "status" });
         if (!active) return;
-        setHasPairedPeer(status.peers.length > 0);
+        setPairedPeerState(status.peers.length > 0 ? "paired" : "unpaired");
         if (status.peers.length > 0) timer = setTimeout(() => void check(), 2500);
       } catch {
-        if (active) setHasPairedPeer(false);
+        if (active) setPairedPeerState("unpaired");
       }
     };
     void check();
@@ -87,16 +97,136 @@ export function TitleGenerationFailureNotice({
 
   // The gate that refused the request runs next to the server. A client on the same
   // machine can always review its pending update; a remote client can also review inline
-  // when paired devices are configured so one approval syncs automatically.
-  const canReviewViaPairing = Boolean(remoteReviewTarget && sharing && hasPairedPeer);
+  // when paired devices are configured so one approval propagates automatically.
+  const checkingPairedPeers = Boolean(
+    open && remoteReviewTarget && sharing && pairedPeerState === "idle",
+  );
+  const checkingAttestationTargets = Boolean(
+    open && blocked && attestation?.checking && !attestation.vmOrigin,
+  );
+  const canReviewViaPairing = Boolean(
+    remoteReviewTarget && sharing && pairedPeerState === "paired",
+  );
   const reviewOrigin =
     blocked && attestation && (isLocal || canReviewViaPairing) ? attestation.vmOrigin : undefined;
+  const triggerClassName =
+    "inline-flex shrink-0 items-center gap-1 rounded-sm px-1 py-0.5 text-xs text-warning-foreground hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+  const statusSummary =
+    failure.kind === "initial"
+      ? attestationCopy`The automatic title could not be generated.`
+      : attestationCopy`The title could not be regenerated.`;
+
+  if (blocked) {
+    return (
+      <>
+        <button
+          type="button"
+          data-title-generation-failure={failure.reason}
+          className={triggerClassName}
+          onClick={() => setOpen(true)}
+        >
+          <TriangleAlertIcon aria-hidden className="size-3.5 text-warning" />
+          <span>{label}</span>
+        </button>
+        <Dialog
+          open={open}
+          onOpenChange={(next) => {
+            setOpen(next);
+            if (!next) setPairedPeerState("idle");
+          }}
+        >
+          <DialogPopup className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>
+                <span className="inline-flex items-center gap-2">
+                  <TriangleAlertIcon aria-hidden className="size-4 shrink-0 text-warning" />
+                  {titleGenerationFailureLabel(failure)}
+                </span>
+              </DialogTitle>
+              <DialogDescription role="status">{statusSummary}</DialogDescription>
+            </DialogHeader>
+
+            <DialogPanel>
+              <div className="space-y-2 text-xs">
+                <p>{failure.message}</p>
+                <p className="text-muted-foreground">
+                  <T>
+                    The conversation is not affected. The current title stays until a title is
+                    generated or you rename the thread.
+                  </T>
+                </p>
+              </div>
+
+              {checkingAttestationTargets || checkingPairedPeers ? (
+                <p role="status" className="border-t pt-3 text-xs text-muted-foreground">
+                  <T>Checking update information…</T>
+                </p>
+              ) : reviewOrigin ? (
+                <section className="space-y-2 border-t pt-3 text-xs">
+                  <p className="font-medium">
+                    <T>Review the pending attestation update</T>
+                  </p>
+                  <p className="text-muted-foreground">
+                    {isLocal ? (
+                      <T>
+                        Retrying succeeds only after the attestation check passes. Review the new
+                        version here; approving it needs your system authentication.
+                      </T>
+                    ) : (
+                      <>
+                        <T>
+                          Retrying succeeds only after the attestation check passes. Approve the
+                          update here to sync it to your paired devices, or review it in T3 Attested
+                          on
+                        </T>{" "}
+                        {environmentLabel ?? attestationCopy`the machine running this thread`}.
+                      </>
+                    )}
+                  </p>
+                  {open && (
+                    <AttestationVersionReview
+                      origin={reviewOrigin}
+                      onChanged={() => attestation?.recheck?.()}
+                      components={["inference-release"]}
+                      needsApproval
+                      management={!isLocal}
+                    />
+                  )}
+                </section>
+              ) : (
+                <p className="border-t pt-3 text-xs text-muted-foreground">
+                  <T>
+                    Retrying succeeds only after the attestation check passes. Review the pending
+                    update in T3 Attested on
+                  </T>{" "}
+                  {environmentLabel ?? attestationCopy`the machine running this thread`}.
+                </p>
+              )}
+            </DialogPanel>
+
+            <DialogFooter>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!canRetry || regenerating}
+                onClick={() => {
+                  onRetry();
+                }}
+              >
+                {regenerating ? attestationCopy`Generating…` : attestationCopy`Retry title`}
+              </Button>
+            </DialogFooter>
+          </DialogPopup>
+        </Dialog>
+      </>
+    );
+  }
+
   return (
     <Popover
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) setHasPairedPeer(false);
       }}
     >
       <PopoverTrigger
@@ -104,7 +234,7 @@ export function TitleGenerationFailureNotice({
           <button
             type="button"
             data-title-generation-failure={failure.reason}
-            className="inline-flex shrink-0 items-center gap-1 rounded-sm px-1 py-0.5 text-xs text-warning-foreground hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className={triggerClassName}
           />
         }
       >
@@ -114,9 +244,7 @@ export function TitleGenerationFailureNotice({
       <PopoverPopup width="md" align="start">
         <div className="max-h-[min(75vh,36rem)] space-y-3 overflow-y-auto text-xs">
           <p className="font-medium" role="status">
-            {failure.kind === "initial"
-              ? attestationCopy`The automatic title could not be generated.`
-              : attestationCopy`The title could not be regenerated.`}
+            {statusSummary}
           </p>
           <p>{failure.message}</p>
           <p className="text-muted-foreground">
@@ -135,47 +263,6 @@ export function TitleGenerationFailureNotice({
           >
             {regenerating ? attestationCopy`Generating…` : attestationCopy`Retry title`}
           </Button>
-          {blocked ? (
-            reviewOrigin ? (
-              <section className="space-y-2 border-t pt-3">
-                <p className="font-medium">
-                  <T>Review the pending attestation update</T>
-                </p>
-                <p className="text-muted-foreground">
-                  {isLocal ? (
-                    <T>
-                      Retrying succeeds only after the attestation check passes. Review the new
-                      version here; approving it needs your system authentication.
-                    </T>
-                  ) : (
-                    <>
-                      <T>
-                        Retrying succeeds only after the attestation check passes. Approve the
-                        update here to sync it to your paired devices, or review it in T3 Attested
-                        on
-                      </T>{" "}
-                      {environmentLabel ?? attestationCopy`the machine running this thread`}.
-                    </>
-                  )}
-                </p>
-                <AttestationVersionReview
-                  origin={reviewOrigin}
-                  onChanged={() => attestation?.recheck?.()}
-                  components={["inference-release"]}
-                  needsApproval
-                  management={!isLocal}
-                />
-              </section>
-            ) : (
-              <p className="border-t pt-3 text-muted-foreground">
-                <T>
-                  Retrying succeeds only after the attestation check passes. Review the pending
-                  update in T3 Attested on
-                </T>{" "}
-                {environmentLabel ?? attestationCopy`the machine running this thread`}.
-              </p>
-            )
-          ) : null}
         </div>
       </PopoverPopup>
     </Popover>
@@ -202,6 +289,7 @@ export function ConnectedTitleGenerationFailureNotice({
           : {
               origin: attestation.origin,
               vmOrigin: attestation.status.targets?.vmOrigin,
+              checking: attestation.status.phase === "checking",
               recheck: attestation.retry,
             }
       }

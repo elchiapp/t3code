@@ -583,17 +583,17 @@ export function createDeviceSharing(ops: SharingOperations) {
               recordMismatch(ticketId, now() + mismatchCooldown);
               continue;
             }
-            challenges.delete(known.id + component);
-            if (!consumed.includes(ticketId)) {
-              consumed = [...consumed.slice(-(maxConsumed - 1)), ticketId];
-              await persistConsumed(scope);
-            }
             try {
               await saveDecision(
                 reviewed,
                 p,
                 liveMatch ? challenge!.prior : priorFor(currentRecords, component),
               );
+              challenges.delete(known.id + component);
+              if (!consumed.includes(ticketId)) {
+                consumed = [...consumed.slice(-(maxConsumed - 1)), ticketId];
+                await persistConsumed(scope);
+              }
               mismatchUntil.delete(ticketId);
             } catch {
               recordMismatch(ticketId, now() + mismatchCooldown);

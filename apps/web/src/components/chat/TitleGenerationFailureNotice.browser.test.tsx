@@ -3,6 +3,10 @@ import { type OrchestrationV2TitleGenerationFailure } from "@t3tools/contracts/o
 import { registerDeviceVersionOperations } from "@t3tools/client-runtime/attestation";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
+
+// The popup sits above the dialog's backdrop only with the app's styles.
+import "~/index.css";
+
 import { render } from "../../../test/render";
 import { TitleGenerationFailureNotice } from "./TitleGenerationFailureNotice";
 
@@ -14,7 +18,7 @@ const blocked: OrchestrationV2TitleGenerationFailure = {
     "Title generation uses tinfoil (glm-5-3), and its attestation gate blocked the request (inference). A pending attestation update may need review. The previous title was kept.",
 };
 
-it("offers the in-app attestation review when this device runs the blocked gate", async () => {
+it("opens a modal dialog with in-app attestation review when this device runs the blocked gate", async () => {
   await using screen = await render(
     <TitleGenerationFailureNotice
       failure={blocked}
@@ -26,6 +30,7 @@ it("offers the in-app attestation review when this device runs the blocked gate"
     />,
   );
   await screen.getByRole("button", { name: "Title blocked by attestation" }).click();
+  await expect.element(page.getByRole("dialog")).toHaveAttribute("data-slot", "dialog-popup");
   await expect.element(page.getByText("Review the pending attestation update")).toBeVisible();
   await expect.element(page.getByText(/needs your system authentication/)).toBeVisible();
 });
@@ -50,11 +55,13 @@ it("points at the machine that runs the gate when this client cannot review it",
     .not.toBeInTheDocument();
 });
 
-it("offers inline paired-device approval on a remote thread when paired devices exist", async () => {
+it("approves once inside the modal on a remote thread and propagates to all paired devices without a separate sync action", async () => {
+  const sharedCalls: Array<{ reviewId: string; targets: readonly string[] }> = [];
+  let approved = false;
   const unregister = registerDeviceVersionOperations({
     review: async () => [
       {
-        id: "tinfoil-1",
+        id: approved ? "tinfoil-2" : "tinfoil-1",
         origin: "https://vm.example:8446",
         component: "inference-release",
         targetOrigin: "https://inference.example",
@@ -66,7 +73,7 @@ it("offers inline paired-device approval on a remote thread when paired devices 
         previousVersion: "v0.0.191",
         previousFingerprint: "c".repeat(64),
         eligible: true,
-        approvalState: "required",
+        approvalState: approved ? "approved" : "required",
         explanation: "Evidence checks passed.",
         changes: [],
         links: [],
@@ -75,12 +82,21 @@ it("offers inline paired-device approval on a remote thread when paired devices 
       },
     ],
     decide: async () => "cancelled",
-    deviceSharing: async () => ({
-      pairing: false,
-      online: false,
-      peers: [{ label: "MacBook Pro", id: "abcdef123456", code: "", ready: false }],
-      offers: [],
-    }),
+    deviceSharing: async (command) => {
+      if (command.action === "share") {
+        sharedCalls.push({ reviewId: command.reviewId, targets: command.targets });
+        approved = true;
+      }
+      return {
+        pairing: false,
+        online: false,
+        peers: [
+          { label: "MacBook Pro", id: "abcdef123456", code: "", ready: false },
+          { label: "iPhone", id: "fedcba654321", code: "", ready: true },
+        ],
+        offers: [],
+      };
+    },
   });
   try {
     await using screen = await render(
@@ -94,6 +110,7 @@ it("offers inline paired-device approval on a remote thread when paired devices 
       />,
     );
     await screen.getByRole("button", { name: "Title blocked by attestation" }).click();
+    await expect.element(page.getByRole("dialog")).toHaveAttribute("data-slot", "dialog-popup");
     await expect.element(page.getByText("Review the pending attestation update")).toBeVisible();
     await expect
       .element(
@@ -102,10 +119,38 @@ it("offers inline paired-device approval on a remote thread when paired devices 
         ),
       )
       .toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Approve update" })).toBeVisible();
+    await page.getByRole("button", { name: "Approve update" }).click();
+    await expect
+      .poll(() => sharedCalls)
+      .toEqual([{ reviewId: "tinfoil-1", targets: ["abcdef123456", "fedcba654321"] }]);
+    await expect
+      .element(page.getByText("Approved here and syncing to your paired devices."))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Sync to paired devices" }))
+      .not.toBeInTheDocument();
   } finally {
     unregister();
   }
+});
+
+it("keeps non-attestation title failures in a popover rather than a modal dialog", async () => {
+  await using screen = await render(
+    <TitleGenerationFailureNotice
+      failure={{
+        requestId: CommandId.make("message-2"),
+        kind: "regenerate",
+        reason: "provider_error",
+        message: "429 Too Many Requests",
+      }}
+      regenerating={false}
+      canRetry
+      onRetry={() => {}}
+    />,
+  );
+  await screen.getByRole("button", { name: "Title not generated" }).click();
+  await expect.element(page.getByText("429 Too Many Requests")).toBeVisible();
+  await expect.element(page.getByRole("dialog")).toHaveAttribute("data-slot", "popover-popup");
 });
 
 it("keeps pointing at the remote machine when no paired devices are configured", async () => {

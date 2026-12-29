@@ -210,74 +210,75 @@ export function AttestationVersionReview({
     });
   }, [available, refreshFromVersionChange]);
 
-  const decide = async (review: Review, action: "approve" | "revoke" | "sync") => {
+  const decide = async (review: Review, action: "approve" | "revoke") => {
     setBusy(true);
     setMessage(null);
     setErrorDetails(null);
-    let shared = action === "sync";
     await (async () => {
-      try {
-        let selected = review;
-        if (reviewNeedsRefresh(review.expiresAt)) {
-          const fresh = await load();
-          if (!mounted.current || !fresh) return;
-          const next = fresh.find((item) => item.component === review.component);
-          if (!next || !sameReviewedVersion(review, next)) {
-            setMessage(attestationCopy`This update changed. Review the new version below.`);
-            return;
-          }
-          selected = next;
-        }
-        const status =
-          action === "approve" || action === "sync"
-            ? (linked ?? (sharing ? await sharing({ action: "status" }).catch(() => null) : null))
-            : null;
-        if (mounted.current && status && !linked) setLinked(status);
-        const shareTargets = status?.peers ?? [];
-        shared = action === "sync" || (action === "approve" && shareTargets.length > 0);
-        deciding.current.add(selected.id);
-        if (shared) {
-          try {
-            await shareVersion(
-              selected.id,
-              shareTargets.map((peer) => peer.id),
-            );
-            if (mounted.current) {
-              setMessage(attestationCopy`Approved here and syncing to your paired devices.`);
-              onChanged();
-              await load();
-            }
-          } catch (cause) {
-            if (mounted.current && isCancelledAuthentication(cause)) {
-              setMessage(attestationCopy`Cancelled.`);
-              await load().catch(() => {});
-              return;
-            }
-            throw cause;
-          } finally {
-            deciding.current.delete(selected.id);
-          }
+      let selected = review;
+      if (reviewNeedsRefresh(review.expiresAt)) {
+        const fresh = await load();
+        if (!mounted.current || !fresh) return;
+        const next = fresh.find((item) => item.component === review.component);
+        if (!next || !sameReviewedVersion(review, next)) {
+          setMessage(attestationCopy`This update changed. Review the new version below.`);
           return;
         }
-        const result = await decideAttestationVersion({
-          reviewId: selected.id,
-          action: action === "revoke" ? "revoke" : "approve",
-        }).finally(() => deciding.current.delete(selected.id));
-        if (!mounted.current) return;
-        if (result === "cancelled") setMessage(attestationCopy`Cancelled.`);
-        else setMessage(attestationCopy`Saved. Checking your connection…`);
-        if (result !== "cancelled") onChanged();
-        await load();
-      } catch (cause) {
+        selected = next;
+      }
+      const freshStatus =
+        action === "approve" && sharing
+          ? await sharing({ action: "status" }).catch(() => null)
+          : null;
+      if (mounted.current && freshStatus) setLinked(freshStatus);
+      const shareTargets = (freshStatus ?? linked)?.peers ?? [];
+      const shared = action === "approve" && shareTargets.length > 0;
+      deciding.current.add(selected.id);
+      if (shared) {
+        const outcome = await shareVersion(
+          selected.id,
+          shareTargets.map((peer) => peer.id),
+        )
+          .then(
+            () => ({ ok: true as const }),
+            (cause: unknown) => ({ ok: false as const, cause }),
+          )
+          .finally(() => deciding.current.delete(selected.id));
+        if (!outcome.ok) {
+          if (mounted.current && isCancelledAuthentication(outcome.cause)) {
+            setMessage(attestationCopy`Cancelled.`);
+            await load().catch(() => {});
+            return;
+          }
+          throw outcome.cause;
+        }
+        onChanged();
+        if (mounted.current) {
+          setMessage(attestationCopy`Approved here and syncing to your paired devices.`);
+          await load();
+        }
+        return;
+      }
+      const result = await decideAttestationVersion({
+        reviewId: selected.id,
+        action,
+      }).finally(() => deciding.current.delete(selected.id));
+      if (result !== "cancelled") onChanged();
+      if (!mounted.current) return;
+      if (result === "cancelled") setMessage(attestationCopy`Cancelled.`);
+      else setMessage(attestationCopy`Saved. Checking your connection…`);
+      await load();
+    })()
+      .catch(async (cause: unknown) => {
         if (mounted.current) {
           setMessage(attestationCopy`Your approval wasn't saved. Try again or open details.`);
           setErrorDetails(cause instanceof Error ? cause.message : "Approval is unavailable.");
           await load().catch(() => {});
         }
-      }
-    })().finally(() => {
-      if (mounted.current) setBusy(false);
-    });
+      })
+      .finally(() => {
+        if (mounted.current) setBusy(false);
+      });
   };
 
   const visible = reviews.filter((review) => components.includes(review.component));
@@ -349,16 +350,6 @@ export function AttestationVersionReview({
       </p>
       {review.approvalState === "approved" && (
         <div className="flex flex-wrap items-center gap-2 pt-1">
-          {pairedPeers.length > 0 && review.eligible && (
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={busy}
-              onClick={() => void decide(review, "sync")}
-            >
-              <T>Sync to paired devices</T>
-            </Button>
-          )}
           <Button
             size="xs"
             variant="outline"
@@ -453,27 +444,35 @@ export function AttestationVersionReview({
         </section>
       ))}
       {approved.length > 0 && (
-        <div className="divide-y divide-border/70 rounded-lg border border-border/70">
-          {approved.map((review) => (
-            <details key={review.id} className="group px-3 py-2.5">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-medium text-foreground [&::-webkit-details-marker]:hidden">
-                <span className="inline-flex min-w-0 items-center gap-1.5">
-                  <ChevronRightIcon
-                    aria-hidden="true"
-                    className="size-3 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
-                  />
-                  <span className="truncate">{reviewName(review)}</span>
-                  <span className="font-mono font-normal text-muted-foreground">
-                    {review.version}
+        <div className="space-y-1.5">
+          <div className="divide-y divide-border/70 rounded-lg border border-border/70">
+            {approved.map((review) => (
+              <details key={review.id} className="group px-3 py-2.5">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-medium text-foreground [&::-webkit-details-marker]:hidden">
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <ChevronRightIcon
+                      aria-hidden="true"
+                      className="size-3 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
+                    />
+                    <span className="truncate">{reviewName(review)}</span>
+                    <span className="font-mono font-normal text-muted-foreground">
+                      {review.version}
+                    </span>
                   </span>
-                </span>
-                <span className="shrink-0 font-normal text-muted-foreground">
-                  <T>Approved</T>
-                </span>
-              </summary>
-              {details(review)}
-            </details>
-          ))}
+                  <span className="shrink-0 font-normal text-muted-foreground">
+                    <T>Approved</T>
+                  </span>
+                </summary>
+                {details(review)}
+              </details>
+            ))}
+          </div>
+          {!busy && !message && pending.length === 0 && pairedPeers.length > 0 && (
+            <p className="text-2xs text-muted-foreground">
+              <T>Syncs automatically to:</T>{" "}
+              {pairedPeers.map((peer) => `${peer.label} · ${peer.id.slice(0, 6)}`).join(", ")}
+            </p>
+          )}
         </div>
       )}
       {errorDetails && (

@@ -3,6 +3,9 @@ import type { OrchestrationV2TitleGenerationFailure } from "@t3tools/contracts/o
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+// The popup sits above the dialog's backdrop only with the app's styles.
+import "~/index.css";
+
 const persisted = vi.hoisted(() => ({ title: "", regenerateRequests: 0 }));
 const openMenu = vi.hoisted(() => vi.fn());
 vi.mock(import("../../state/session"), async (importOriginal) => ({

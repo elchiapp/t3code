@@ -125,6 +125,40 @@ describe("scoreThreadSearch", () => {
     ).toEqual(["Goldbug notes", "Goldbug processes"]);
   });
 
+  it("ranks recent threads ahead of older frequently opened threads on equal matches", () => {
+    expect(
+      rankTitles("telegram", [
+        thread("Telegram old busy", {
+          activityAt: NOW - 24 * DAY,
+          opens: { openedAt: NOW - 24 * DAY, score: 20, picks: [] },
+        }),
+        thread("Telegram last week", {
+          activityAt: NOW - 7 * DAY,
+          opens: { openedAt: NOW - 7 * DAY, score: 12, picks: [] },
+        }),
+        thread("Telegram eleven days", {
+          activityAt: NOW - 11 * DAY,
+          opens: { openedAt: NOW - 11 * DAY, score: 1, picks: [] },
+        }),
+        thread("Telegram started just now", {
+          activityAt: NOW - 5 * 60 * 1000,
+        }),
+      ]),
+    ).toEqual([
+      "Telegram started just now",
+      "Telegram last week",
+      "Telegram eleven days",
+      "Telegram old busy",
+    ]);
+    // A settled thread from last week still outranks a stale unsettled thread from months ago.
+    expect(
+      rankTitles("telegram", [
+        thread("Telegram stale unsettled", { activityAt: NOW - 200 * DAY }),
+        thread("Telegram settled last week", { activityAt: NOW - 6 * DAY, settled: true }),
+      ]),
+    ).toEqual(["Telegram settled last week", "Telegram stale unsettled"]);
+  });
+
   it("orders equal matches by use even when both reach the use cap", () => {
     const settledOld = thread("Verification rules: pre-merge fresh base", {
       activityAt: NOW - 2 * DAY,
@@ -672,6 +706,100 @@ describe("rankMessageMatches", () => {
         (match) => match.key,
       ),
     ).toEqual(["user-asked", "agent-chatty"]);
+  });
+
+  it("keeps recent message matches ahead of older multi-hit and frequently opened threads", () => {
+    const subjects = new Map([
+      [
+        "old-busy",
+        thread("Billing Reports", {
+          // Even if the thread was active recently for unrelated work, its match is 24d old.
+          activityAt: NOW - 60 * 60 * 1000,
+          opens: { openedAt: NOW - 60 * 60 * 1000, score: 25, picks: [] },
+        }),
+      ],
+      ["nineteen-days", thread("Alert Rules Cleanup", { activityAt: NOW - 19 * DAY })],
+      ["eleven-days", thread("Address Monitor Option", { activityAt: NOW - 11 * DAY })],
+      [
+        "last-week",
+        thread("Webhook Debug", {
+          activityAt: NOW - 7 * DAY,
+          opens: { openedAt: NOW - 7 * DAY, score: 12, picks: [] },
+        }),
+      ],
+      ["five-min", thread("New Bot Setup", { activityAt: NOW - 5 * 60 * 1000 })],
+    ]);
+    const matches = [
+      {
+        key: "old-busy",
+        source: "user" as const,
+        quality: 0.8,
+        hits: 20,
+        messageCreatedAt: "2026-09-29T00:00:00.000Z",
+      },
+      {
+        key: "nineteen-days",
+        source: "user" as const,
+        quality: 0.8,
+        hits: 8,
+        messageCreatedAt: "2026-10-04T00:00:00.000Z",
+      },
+      {
+        key: "eleven-days",
+        source: "user" as const,
+        quality: 0.8,
+        hits: 1,
+        messageCreatedAt: "2026-10-12T00:00:00.000Z",
+      },
+      {
+        key: "last-week",
+        source: "user" as const,
+        quality: 0.8,
+        hits: 10,
+        messageCreatedAt: "2026-10-16T00:00:00.000Z",
+      },
+      {
+        key: "five-min",
+        source: "user" as const,
+        quality: 0.8,
+        hits: 1,
+        messageCreatedAt: "2026-10-22T23:55:00.000Z",
+      },
+    ];
+    expect(
+      rankMessageMatches(matches, (match) => subjects.get(match.key), "telegr", NOW).map(
+        (match) => match.key,
+      ),
+    ).toEqual(["five-min", "last-week", "eleven-days", "nineteen-days", "old-busy"]);
+
+    // Within the same day, repeated mentions still break ties ahead of a single passing mention.
+    const sameDay = new Map([
+      ["passing", thread("Quick check", { activityAt: NOW - 2 * 60 * 60 * 1000 })],
+      ["focused", thread("Bot deep dive", { activityAt: NOW - 3 * 60 * 60 * 1000 })],
+    ]);
+    expect(
+      rankMessageMatches(
+        [
+          {
+            key: "passing",
+            source: "user" as const,
+            quality: 1,
+            hits: 1,
+            messageCreatedAt: "2026-10-22T22:00:00.000Z",
+          },
+          {
+            key: "focused",
+            source: "user" as const,
+            quality: 1,
+            hits: 8,
+            messageCreatedAt: "2026-10-22T21:00:00.000Z",
+          },
+        ],
+        (match) => sameDay.get(match.key),
+        "telegram",
+        NOW,
+      ).map((match) => match.key),
+    ).toEqual(["focused", "passing"]);
   });
 });
 

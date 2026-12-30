@@ -173,6 +173,72 @@ export const cases: ReadonlyArray<SearchCase> = [
     expect: { thread: "Out of memory again", within: VISIBLE_ROWS },
   },
   {
+    id: "recent-mention-above-older-multi-hit-threads",
+    kind: "bad",
+    source:
+      "User report, 2026-12-30: a fresh thread mentioning a term once was buried below weeks-old threads that repeated it across many messages.",
+    query: "telegr",
+    threads: [
+      { title: "Telegram Alert Watchdog", project: "alerts", daysAgo: 20 },
+      {
+        title: "Billing Reports",
+        project: "billing",
+        daysAgo: 24,
+        messages: Array.from(
+          { length: 12 },
+          (_, index) => `Check the telegram notification setup step ${index + 1}.`,
+        ),
+      },
+      {
+        title: "Redeploy Worker on Cloudflare",
+        project: "infra",
+        daysAgo: 20,
+        messages: Array.from(
+          { length: 8 },
+          (_, index) => `Got a weird telegram popup during deploy attempt ${index + 1}.`,
+        ),
+      },
+      {
+        title: "Alert Rules Cleanup",
+        project: "alerts",
+        daysAgo: 19,
+        messages: Array.from(
+          { length: 6 },
+          (_, index) => `Let's go with telegram alerts for rule ${index + 1}.`,
+        ),
+      },
+      {
+        title: "Address Monitor Option",
+        project: "alerts",
+        daysAgo: 11,
+        messages: Array.from(
+          { length: 4 },
+          (_, index) => `Can the telegram bot watch address updates case ${index + 1}?`,
+        ),
+      },
+      {
+        title: "Webhook Retry Bug",
+        project: "ops",
+        daysAgo: 7,
+        messages: Array.from(
+          { length: 5 },
+          (_, index) => `Debug telegram webhook retry ${index + 1}.`,
+        ),
+      },
+      {
+        title: "Integrate Speech Model",
+        project: "audio",
+        daysAgo: 0,
+        messages: ["Check https://example.com/TelegramMessenger/speech for weights."],
+      },
+    ],
+    expect: {
+      thread: "Integrate Speech Model",
+      within: 2,
+      above: "Billing Reports",
+    },
+  },
+  {
     id: "project-threads-stay-in-view",
     kind: "guard",
     source: "Overcorrection: many mentions elsewhere must not push out the project's own threads.",

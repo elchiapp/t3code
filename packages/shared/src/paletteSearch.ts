@@ -1934,8 +1934,9 @@ export function splitSearchText(
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Both activity recency and open counts halve every two weeks. */
+/** Stored open counts halve every two weeks. */
 export const SEARCH_RECENCY_HALF_LIFE_MS = 14 * DAY_MS;
+const RECENCY_SCALE_MS = DAY_MS;
 /**
  * Opens closer together than this count once toward `score`, so flipping
  * between threads is not frequency. `openedAt` still advances so recency
@@ -1964,6 +1965,12 @@ export function pickedQuery(query: string): string {
 
 function decay(ageMs: number): number {
   return 2 ** (-Math.max(0, ageMs) / SEARCH_RECENCY_HALF_LIFE_MS);
+}
+
+/** Smooth recency weight in (0, 1]: 1 now, 0.5 at 1 day, still separating matches weeks apart. */
+function recencyWeight(at: number | null, now: number): number {
+  if (at === null) return 0;
+  return 1 / (1 + Math.max(0, now - at) / RECENCY_SCALE_MS);
 }
 
 /** Server-stored open history; see `OrchestrationV2ThreadOpens`. */
@@ -2037,31 +2044,39 @@ export interface ThreadSearchSubject {
 // hit on a busy thread into a better result than a whole word on a quiet one.
 const USE_BOOST_LIMIT = 2.5;
 const UNTOUCHED_AUTOMATED_BOOST = 0.65;
+const OPEN_BOOST_WEIGHT = 0.05;
+const OPEN_BOOST_LIMIT = 0.3;
 const PINNED_BOOST = 0.15;
-const SETTLED_PENALTY = 0.15;
+const SETTLED_RECENCY_FACTOR = 0.75;
 
 /**
- * How much use lifts a thread: 1 for a stale, never-opened thread, about 2 for
- * one active today, and up to 2.5 for threads opened often. Untouched agent or
- * scheduled threads stay below human-engaged threads.
+ * How much recency and opens lift a thread: 1 for a stale thread, about 2 for
+ * one active today, with opens acting as a bounded tiebreaker scaled by recency
+ * so older threads do not outrank fresher work. Untouched agent or scheduled
+ * threads stay below human-engaged threads.
  */
-function threadUsageBoost(thread: ThreadSearchSubject, now: number): number {
-  return Math.min(USE_BOOST_LIMIT, threadUse(thread, now));
-}
-
-/** Use before the cap: it orders threads whose capped scores tie. */
 function threadUse(thread: ThreadSearchSubject, now: number): number {
   if (thread.untouchedAutomated === true) {
     return UNTOUCHED_AUTOMATED_BOOST;
   }
-  const recency = thread.activityAt === null ? 0 : decay(now - thread.activityAt);
-  const opens = thread.opens
-    ? thread.opens.score * decay(now - (thread.opens.scoredAt ?? thread.opens.openedAt))
-    : 0;
-  const opensBoost = opens > 0 ? 0.5 * Math.log2(1 + opens) : 0;
-  const lifecycle =
-    (thread.pinned === true ? PINNED_BOOST : 0) - (thread.settled === true ? SETTLED_PENALTY : 0);
-  return 1 + recency + opensBoost + lifecycle;
+  const openAt = thread.opens ? (thread.opens.scoredAt ?? thread.opens.openedAt) : null;
+  const lastUsedAt =
+    thread.activityAt === null
+      ? openAt
+      : openAt === null
+        ? thread.activityAt
+        : Math.max(thread.activityAt, openAt);
+  const recency = recencyWeight(lastUsedAt, now);
+  const opensBoost =
+    thread.opens && openAt !== null
+      ? Math.min(
+          OPEN_BOOST_LIMIT,
+          OPEN_BOOST_WEIGHT * Math.log2(1 + Math.max(0, thread.opens.score)),
+        ) * recencyWeight(openAt, now)
+      : 0;
+  const recencyFactor = thread.settled === true ? SETTLED_RECENCY_FACTOR : 1;
+  const pinnedBoost = thread.pinned === true ? PINNED_BOOST : 0;
+  return 1 + (recency + opensBoost) * recencyFactor + pinnedBoost;
 }
 
 const REFERENCE_PREFIX_MIN = 8;
@@ -2657,15 +2672,17 @@ export function threadRecentUse(thread: Pick<ThreadSearchSubject, "activityAt" |
 }
 
 /**
- * How strongly a thread's messages match among matches of one quality: a
- * thread that keeps using the word outweighs a recent passing mention, as
- * hits count for more than recency or use (21 hits about 5.5, one hit 2).
+ * Bounded hit-count multiplier: repeated mentions break ties among matches from
+ * around the same time without letting older threads outrank recent ones.
  */
 function messageMatchWeight(hits: number): number {
-  return 1 + Math.log2(1 + hits);
+  return 1 + Math.min(0.3, 0.08 * Math.log2(Math.max(1, hits)));
 }
 
 const USER_MESSAGE_SOURCE_BOOST = 1.35;
+const MESSAGE_PINNED_FACTOR = 1.15;
+const UNTOUCHED_AUTOMATED_MESSAGE_FACTOR = 0.35;
+const MISSING_TIMESTAMP_RECENCY = 1e-9;
 
 /** `withoutTitleMatches` reserves message rows for threads with a better match in their messages. */
 export function rankMessageMatches<
@@ -2694,7 +2711,16 @@ export function rankMessageMatches<
         if (titleMatch !== null && (matchTier < 2 || isWholeNameMatch(titleMatch.quality)))
           return [];
       }
+      const parsedMessageAt =
+        match.messageCreatedAt != null ? Date.parse(match.messageCreatedAt) : Number.NaN;
+      const matchAt = Number.isFinite(parsedMessageAt) ? parsedMessageAt : subject.activityAt;
+      const recency = matchAt === null ? MISSING_TIMESTAMP_RECENCY : recencyWeight(matchAt, now);
       const sourceBoost = match.source === "user" ? USER_MESSAGE_SOURCE_BOOST : 1;
+      const lifecycleBoost =
+        subject.untouchedAutomated === true
+          ? UNTOUCHED_AUTOMATED_MESSAGE_FACTOR
+          : (subject.pinned === true ? MESSAGE_PINNED_FACTOR : 1) *
+            (subject.settled === true ? SETTLED_RECENCY_FACTOR : 1);
       return [
         {
           match,
@@ -2702,7 +2728,7 @@ export function rankMessageMatches<
           matchTier,
           pickedAt:
             options?.picks === false ? 0 : (activePick(subject, normalizedQuery, now)?.at ?? 0),
-          score: messageMatchWeight(match.hits ?? 1) * threadUsageBoost(subject, now) * sourceBoost,
+          score: recency * messageMatchWeight(match.hits ?? 1) * sourceBoost * lifecycleBoost,
         },
       ];
     })

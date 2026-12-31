@@ -30,6 +30,31 @@ const originOf = (raw: string) => {
   return url.origin;
 };
 
+function vmEnvironmentOrigins(policy: DeviceAttestationPolicy): ReadonlyArray<string> {
+  const modelHost = new URL(policy.modelOrigin).hostname;
+  return policy.allowedEnvironmentOrigins.filter((value) => {
+    try {
+      const url = new URL(value);
+      return url.protocol === "https:" && url.hostname === modelHost;
+    } catch {
+      return false;
+    }
+  });
+}
+
+export function resolveDesktopSharingPolicy(policy: DeviceAttestationPolicy) {
+  const origins = vmEnvironmentOrigins(policy);
+  const origin = origins[0];
+  if (!origin || !policy.tlsSpkiSha256) throw new Error("Missing device verification policy.");
+  return {
+    origin,
+    origins,
+    modelOrigin: policy.modelOrigin,
+    tlsSpkiSha256: policy.tlsSpkiSha256,
+    inferenceOrigin: policy.inferenceOrigin,
+  };
+}
+
 export function createDesktopVerifier(services: {
   readPolicy: () => Promise<unknown>;
   readStatus: (verifierOrigin: string) => Promise<unknown>;
@@ -65,12 +90,11 @@ export function createDesktopVerifier(services: {
         checks: { configuration: { state: "failed" } },
       };
     }
+    const vmOrigins = vmEnvironmentOrigins(policy);
     const targets = {
-      vmOrigin:
-        policy.allowedEnvironmentOrigins.find((value) => {
-          const url = new URL(value);
-          return url.protocol === "https:" && url.hostname === new URL(policy.modelOrigin).hostname;
-        }) ?? policy.modelOrigin,
+      vmOrigin: vmOrigins.includes(request.origin)
+        ? request.origin
+        : (vmOrigins[0] ?? policy.modelOrigin),
       proxyOrigin: policy.modelOrigin,
       ...(policy.inferenceOrigin ? { inferenceOrigin: policy.inferenceOrigin } : {}),
       inferenceProviderIds: policy.inferenceProviderIds ?? ["tinfoil"],

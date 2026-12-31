@@ -37,6 +37,7 @@ import {
   createCertificateVerifier,
   createDesktopVerifier,
   decodeDevicePolicy,
+  resolveDesktopSharingPolicy,
 } from "./desktopVerifier.ts";
 import { createDesktopVersionStore } from "./desktopVersionStore.ts";
 import { authenticateDevice, configureLinuxApprovalPolicy } from "./deviceAuthentication.ts";
@@ -280,22 +281,8 @@ const make = Effect.gen(function* () {
               environment.path.join(environment.resourcesPath, "t3-attested-launch.json"),
             ),
           ),
-          policy: async () => {
-            const active = decodeDevicePolicy(await services.readPolicy());
-            const origin = active.allowedEnvironmentOrigins.find(
-              (url) =>
-                new URL(url).protocol === "https:" &&
-                new URL(url).hostname === new URL(active.modelOrigin).hostname,
-            );
-            if (!origin || !active.tlsSpkiSha256)
-              throw new Error("Missing device verification policy.");
-            return {
-              origin,
-              modelOrigin: active.modelOrigin,
-              tlsSpkiSha256: active.tlsSpkiSha256,
-              inferenceOrigin: active.inferenceOrigin,
-            };
-          },
+          policy: async () =>
+            resolveDesktopSharingPolicy(decodeDevicePolicy(await services.readPolicy())),
           invalidate: () => {
             invalidate();
             void localPolicy()

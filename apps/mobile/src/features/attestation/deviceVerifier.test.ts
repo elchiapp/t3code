@@ -159,6 +159,26 @@ describe("phone-side verification", () => {
     expect(remoteMac.phase).toBe("failed");
     expect(remoteMac.checks.inference?.state).toBe("approval_required");
     expect(remoteMac.targets?.vmOrigin).toBe(origin);
+
+    const alternate = "https://vm.example";
+    const multiVerify = createMobileDeviceVerifier(
+      {
+        ...operations,
+        policy: {
+          ...operations.policy,
+          environmentOrigins: [origin, alternate],
+          inferenceOrigin: "https://inference.example",
+        },
+        verifyInference: async () => ({
+          state: "approval_required",
+          detail: "Release approval is required.",
+        }),
+      },
+      () => 0,
+    );
+    const alternateBlocked = await multiVerify({ origin: alternate });
+    expect(alternateBlocked.phase).toBe("failed");
+    expect(alternateBlocked.targets?.vmOrigin).toBe(alternate);
   });
   it("refuses proof which expires while verification runs", async () => {
     const { operations } = fixture();

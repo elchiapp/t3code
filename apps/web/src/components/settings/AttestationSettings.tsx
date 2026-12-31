@@ -77,9 +77,8 @@ export function AttestationSettings() {
       if (mounted.current) setLinked(next);
     } catch {
       if (mounted.current) setSharingError(true);
-    } finally {
-      if (mounted.current) setBusy(false);
     }
+    if (mounted.current) setBusy(false);
   };
 
   return (
@@ -247,7 +246,14 @@ export function AttestationSettings() {
             {linked.peers.length === 0 && !linked.pairing ? (
               <div className={ITEM_ROW_CLASSNAME}>
                 <p className="text-xs text-muted-foreground">
-                  <T>No paired devices yet.</T>
+                  {linked.policyChanged ? (
+                    <T>
+                      Verification policy changed. Pair your devices again to resume automatic
+                      approval sync.
+                    </T>
+                  ) : (
+                    <T>No paired devices yet.</T>
+                  )}
                 </p>
               </div>
             ) : null}

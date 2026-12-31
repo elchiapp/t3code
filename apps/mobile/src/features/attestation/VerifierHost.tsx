@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import { AttestationVersionReview } from "@t3tools/contracts/attestation";
 import { createMobileDeviceVerifier } from "./deviceVerifier";
 import {
+  type BundledMobilePolicy,
   pairedDeviceKeys,
   nativeTransportProtected,
   readBundledMobilePolicy,
@@ -80,6 +81,19 @@ async function collectProof(proofOrigin: string, input: unknown) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+function mobileSharingOrigins(policy: BundledMobilePolicy): ReadonlyArray<string> {
+  const modelHost = new URL(policy.modelOrigin).hostname;
+  const origins = policy.environmentOrigins.filter((url) => {
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === "https:" && parsed.hostname === modelHost;
+    } catch {
+      return false;
+    }
+  });
+  return origins.length > 0 ? origins : policy.environmentOrigins.slice(0, 1);
 }
 
 export function VerifierHost() {
@@ -280,15 +294,13 @@ export function VerifierHost() {
             take: approvals.takeForSharing,
             now: Date.now,
             policy: async () => {
-              if (
-                !active ||
-                !ready.current ||
-                !nativeTransportProtected() ||
-                !policy.environmentOrigins[0]
-              )
+              const origins = mobileSharingOrigins(policy);
+              const origin = origins[0];
+              if (!active || !ready.current || !nativeTransportProtected() || !origin)
                 throw new Error("Device verifier is unavailable.");
               return {
-                origin: policy.environmentOrigins[0],
+                origin,
+                origins,
                 modelOrigin: policy.modelOrigin,
                 tlsSpkiSha256: policy.tlsSpkiSha256,
                 inferenceOrigin: policy.inferenceOrigin,

@@ -7657,6 +7657,7 @@
   "73dc70cb0c6041cb": "Checking paired devices…",
   "a697d09d9d25dd04": "준비됨",
   "bf64c19e0d6e60a4": "Syncs when online",
+  "c52dc4c9a62bab8f": "Verification policy changed. Pair your devices again to resume automatic approval sync.",
   "1f83ce801e06f956": "No paired devices yet.",
   "1cbc7c7fda7a0f8c": "Open Settings → Attestation → Pair devices on your other device, then confirm the codes match.",
   "6c3eaf147369464b": "Waiting for another device…",

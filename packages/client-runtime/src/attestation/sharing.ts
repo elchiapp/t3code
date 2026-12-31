@@ -10,6 +10,7 @@ import { sameReviewedVersion } from "./versions.ts";
 
 export interface SharingPolicy {
   readonly origin: string;
+  readonly origins?: ReadonlyArray<string> | undefined;
   readonly modelOrigin: string;
   readonly tlsSpkiSha256: string;
   readonly inferenceOrigin?: string | undefined;
@@ -86,9 +87,13 @@ const sameBuild = (
   a.binding === fields[2] &&
   a.version === fields[3] &&
   a.fingerprint === fields[4];
+function policyOrigins(p: SharingPolicy): ReadonlyArray<string> {
+  const list = p.origins && p.origins.length > 0 ? p.origins : [p.origin];
+  return Array.from(new Set(list));
+}
 function eligible(v: Review, p: SharingPolicy, now: number) {
   requireThat(
-    v.origin === p.origin &&
+    policyOrigins(p).includes(v.origin) &&
       v.eligible &&
       v.expiresAt > now &&
       (v.approvalState === "required" || v.approvalState === "approved") &&
@@ -307,8 +312,8 @@ export function createDeviceSharing(ops: SharingOperations) {
   function ensureActive() {
     requireThat(!closed, "The local verifier stopped.");
   }
-  async function fresh(p: SharingPolicy, component: unknown) {
-    const items = (await ops.review(p.origin)).filter((v) => v.component === component);
+  async function fresh(p: SharingPolicy, component: unknown, reviewOrigin = p.origin) {
+    const items = (await ops.review(reviewOrigin)).filter((v) => v.component === component);
     requireThat(items.length === 1, "The reviewed version changed.");
     const v = items[0]!;
     eligible(v, p, now());
@@ -351,9 +356,12 @@ export function createDeviceSharing(ops: SharingOperations) {
       ensureActive();
       const empty: DeviceSharingStatus = { pairing: false, online: false, peers: [], offers: [] };
       const p = await ops.policy();
-      if (command.action === "exchange" && command.origin !== p.origin) return empty;
+      const allowedOrigins = policyOrigins(p);
+      if (command.action === "exchange" && !allowedOrigins.includes(command.origin)) return empty;
       requireThat(
         p.origin.startsWith("https://") &&
+          allowedOrigins.includes(p.origin) &&
+          allowedOrigins.every((url) => url.startsWith("https://")) &&
           p.modelOrigin.startsWith("https://") &&
           /^[0-9a-f]{64}$/.test(p.tlsSpkiSha256),
         "Invalid approval policy.",
@@ -377,17 +385,21 @@ export function createDeviceSharing(ops: SharingOperations) {
       currentKey = key;
       const me = await identify(key, keys.label);
       const saved = stored
-        ? (JSON.parse(stored) as { scope: string; local: string; peers: Trusted[] })
+        ? (JSON.parse(stored) as { scope?: unknown; local?: unknown; peers?: unknown })
         : null;
-      const peers = saved?.peers ?? [];
       requireThat(
         !saved ||
-          (saved.scope === scope &&
+          (typeof saved.scope === "string" &&
             saved.local === me.id &&
-            Array.isArray(peers) &&
-            peers.length <= maxPeers),
+            Array.isArray(saved.peers) &&
+            saved.peers.length <= maxPeers),
         "Pairing policy changed.",
       );
+      const scopeMismatch = Boolean(saved && saved.scope !== scope);
+      let policyChanged = Boolean(
+        scopeMismatch && Array.isArray(saved?.peers) && saved.peers.length > 0,
+      );
+      const peers: Trusted[] = scopeMismatch ? [] : ((saved?.peers as Trusted[] | undefined) ?? []);
       for (const peer of peers) {
         const identity = await identify(peer.key, peer.label);
         requireThat(
@@ -403,6 +415,7 @@ export function createDeviceSharing(ops: SharingOperations) {
       const persist = async () => {
         ensureActive();
         await keys.save(JSON.stringify({ scope, local: me.id, peers }));
+        policyChanged = false;
       };
       for (const [id, r] of remotes) if (r.seen + 45_000 <= now()) remotes.delete(id);
       for (const [id, until] of mismatchUntil) if (until <= now()) mismatchUntil.delete(id);
@@ -459,7 +472,7 @@ export function createDeviceSharing(ops: SharingOperations) {
           d.id,
           remotes.get(d.id)?.nonce?.[selected.component] ?? "",
         ]);
-        const first = await fresh(p, selected.component);
+        const first = await fresh(p, selected.component, selected.origin);
         requireThat(sameReviewedVersion(first, selected), "The reviewed version changed.");
         const issued = now();
         const body = JSON.stringify([
@@ -482,7 +495,7 @@ export function createDeviceSharing(ops: SharingOperations) {
           peers.map((d) => d.label + " " + d.id.slice(0, 6)).join(", ");
         const signature = await keys.sign(body, reason);
         requireThat(await keys.verify(key, body, signature), "Invalid approval signature.");
-        const final = await fresh(p, first.component);
+        const final = await fresh(p, first.component, selected.origin);
         requireThat(
           issued > now() - lifetime &&
             selected.expiresAt > now() &&
@@ -622,6 +635,7 @@ export function createDeviceSharing(ops: SharingOperations) {
           code: "",
           ready: !!remotes.get(d.id)?.nonce,
         })),
+        ...(policyChanged ? { policyChanged: true } : {}),
       };
       if (command.action !== "exchange" || (!pairing() && !peers.length)) return state;
       const records = await ops.read();

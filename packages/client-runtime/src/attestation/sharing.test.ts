@@ -6,16 +6,18 @@ import type {
   AttestationVersionReview as Review,
   DeviceVersionDecisionRecord as Decision,
 } from "@t3tools/contracts/attestation";
-import { createDeviceSharing } from "./sharing.ts";
+import { createDeviceSharing, type SharingPolicy } from "./sharing.ts";
 import { createDeviceApprovalController } from "./approvals.ts";
 
-const p = {
+const defaultPolicy: SharingPolicy = {
   origin: "https://vm.example:8446",
+  origins: ["https://vm.example:8446", "https://vm.example"],
   modelOrigin: "https://vm.example:8447",
   tlsSpkiSha256: "b".repeat(64),
   inferenceOrigin: "https://inference.tinfoil.sh",
 };
-function fixture(label: ApprovalLabel) {
+function fixture(label: ApprovalLabel, initialPolicy: SharingPolicy = defaultPolicy) {
+  let activePolicy = initialPolicy;
   const key = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const pub = key.publicKey
     .export({ format: "der", type: "spki" })
@@ -30,14 +32,14 @@ function fixture(label: ApprovalLabel) {
     deny = false,
     failNextWrite = false,
     versionSuffix = "199";
-  function review(component: Review["component"]): Review {
+  function review(component: Review["component"], reviewOrigin = activePolicy.origin): Review {
     const vm = component === "vm-firmware";
     return {
       id: "",
-      origin: p.origin,
+      origin: reviewOrigin,
       component,
-      targetOrigin: vm ? p.modelOrigin : p.inferenceOrigin,
-      binding: vm ? p.tlsSpkiSha256 : "tinfoilsh/confidential-model-router",
+      targetOrigin: vm ? activePolicy.modelOrigin : activePolicy.inferenceOrigin!,
+      binding: vm ? activePolicy.tlsSpkiSha256 : "tinfoilsh/confidential-model-router",
       vendor: vm ? "Google" : "Tinfoil",
       title: "Test",
       version: vm ? "101" : `v0.0.${versionSuffix}`,
@@ -63,7 +65,10 @@ function fixture(label: ApprovalLabel) {
       entries = v;
       writes++;
     },
-    review: async () => [review("vm-firmware"), review("inference-release")],
+    review: async (reviewOrigin: string) => [
+      review("vm-firmware", reviewOrigin),
+      review("inference-release", reviewOrigin),
+    ],
     authenticate: async () => true,
     invalidate: () => {},
   };
@@ -72,7 +77,7 @@ function fixture(label: ApprovalLabel) {
     const approvals = createDeviceApprovalController(ops, now, () => NodeCrypto.randomUUID());
     const device = createDeviceSharing({
       ...ops,
-      policy: async () => p,
+      policy: async () => activePolicy,
       take: approvals.takeForSharing,
       now,
       keys: {
@@ -118,12 +123,22 @@ function fixture(label: ApprovalLabel) {
     status,
     writes: () => writes,
     entries: () => entries,
+    slots: () => slots,
+    setDevices: (raw: string | null) => {
+      devices = raw;
+    },
+    setPolicy: (next: SharingPolicy) => {
+      activePolicy = next;
+    },
     exchange: async (...frames: string[]) =>
-      (await instance.device.run({ action: "exchange", origin: p.origin, frames })).outgoing!,
-    share: async (index = 1) =>
+      (await instance.device.run({ action: "exchange", origin: activePolicy.origin, frames }))
+        .outgoing!,
+    exchangeAt: async (origin: string, ...frames: string[]) =>
+      (await instance.device.run({ action: "exchange", origin, frames })).outgoing,
+    share: async (index = 1, reviewOrigin = activePolicy.origin) =>
       instance.device.run({
         action: "share",
-        reviewId: (await instance.approvals.review(p.origin))[index]!.id,
+        reviewId: (await instance.approvals.review(reviewOrigin))[index]!.id,
         targets: (await status()).peers.map((d) => d.id),
       }),
     restart: () => {
@@ -377,4 +392,117 @@ it("does not advertise a device before opt-in or to the wrong server", async () 
   expect(
     (await d.run({ action: "exchange", origin: "https://else.example", frames: [] })).outgoing,
   ).toBeUndefined();
+});
+
+it("pairs and syncs approvals across alternate allowed HTTPS origins on the same VM host", async () => {
+  const port8446 = "https://vm.example:8446";
+  const port443 = "https://vm.example";
+  const pro = fixture("MacBook Pro");
+  const air = fixture("MacBook Air");
+
+  // Pro connects via :443 while Air connects via :8446 (same VM, same canonical scope).
+  await pro.run({ action: "start" });
+  await air.run({ action: "start" });
+  const proOfferFrame = await pro.exchangeAt(port443);
+  const airOfferFrame = await air.exchangeAt(port8446);
+  expect(proOfferFrame).toBeDefined();
+  expect(airOfferFrame).toBeDefined();
+  await pro.exchangeAt(port443, airOfferFrame!);
+  await air.exchangeAt(port8446, proOfferFrame!);
+
+  const proOffer = (await pro.status()).offers.at(-1)!;
+  const airOffer = (await air.status()).offers.at(-1)!;
+  expect(proOffer.code).toEqual(airOffer.code);
+  await pro.run({ action: "trust", id: proOffer.id, code: proOffer.code });
+  await air.run({ action: "trust", id: airOffer.id, code: airOffer.code });
+  await pro.exchangeAt(port443, (await air.exchangeAt(port8446))!);
+  await air.exchangeAt(port8446, (await pro.exchangeAt(port443))!);
+  expect((await pro.status()).peers[0]?.ready).toBe(true);
+  expect((await air.status()).peers[0]?.ready).toBe(true);
+
+  // Approve a version reviewed on :443 and deliver it to the peer connected on :8446.
+  await air.share(1, port443);
+  const approvalFrame = await air.exchangeAt(port443);
+  expect(approvalFrame).toBeDefined();
+  await pro.exchangeAt(port443, approvalFrame!);
+  expect(pro.writes()).toBe(1);
+  expect(pro.entries()[0]?.version).toBe("v0.0.199");
+
+  // Unlisted origins are still refused.
+  expect(await air.exchangeAt("https://other-mac.example")).toBeUndefined();
+});
+
+it("recovers cleanly when the verification policy scope changes and allows re-pairing without losing fail-closed checks", async () => {
+  const oldPolicy: SharingPolicy = {
+    origin: "https://turing-cloud.example:8446",
+    origins: ["https://turing-cloud.example:8446"],
+    modelOrigin: "https://turing-cloud.example:8447",
+    tlsSpkiSha256: "b".repeat(64),
+    inferenceOrigin: "https://inference.tinfoil.sh",
+  };
+  const newPolicy: SharingPolicy = {
+    origin: "https://heisenberg.example:8446",
+    origins: ["https://heisenberg.example:8446", "https://heisenberg.example"],
+    modelOrigin: "https://heisenberg.example:8447",
+    tlsSpkiSha256: "c".repeat(64),
+    inferenceOrigin: "https://inference.tinfoil.sh",
+  };
+  const pro = fixture("MacBook Pro", oldPolicy);
+  const air = fixture("MacBook Air", oldPolicy);
+  await pair(pro, air);
+  await air.share();
+  const oldApprovalFrame = await air.exchange();
+  expect(air.slots().has("out-inference-release")).toBe(true);
+
+  // Both devices migrate to the new VM hostname and TLS SPKI.
+  pro.setPolicy(newPolicy);
+  air.setPolicy(newPolicy);
+  pro.restart();
+  air.restart();
+
+  // Status never throws "Pairing policy changed."; instead it reports unpaired + policyChanged.
+  const proStatus = await pro.status();
+  expect(proStatus.peers).toEqual([]);
+  expect(proStatus.policyChanged).toBe(true);
+  expect((await air.status()).policyChanged).toBe(true);
+  // Stale outgoing ticket from the old scope is purged on hydration and never sent.
+  expect(air.slots().has("out-inference-release")).toBe(false);
+  expect(await pro.exchangeAt("https://heisenberg.example", oldApprovalFrame)).toBeUndefined();
+  expect(pro.writes()).toBe(0);
+
+  // Re-pairing under the new policy succeeds over the :443 alias and clears policyChanged.
+  await pro.run({ action: "start" });
+  await air.run({ action: "start" });
+  const pFrame = await pro.exchangeAt("https://heisenberg.example");
+  const aFrame = await air.exchangeAt("https://heisenberg.example");
+  await pro.exchangeAt("https://heisenberg.example", aFrame!);
+  await air.exchangeAt("https://heisenberg.example", pFrame!);
+  const pOffer = (await pro.status()).offers.at(-1)!;
+  const aOffer = (await air.status()).offers.at(-1)!;
+  expect(pOffer.code).toEqual(aOffer.code);
+  await pro.run({ action: "trust", id: pOffer.id, code: pOffer.code });
+  await air.run({ action: "trust", id: aOffer.id, code: aOffer.code });
+  expect((await pro.status()).policyChanged).toBeUndefined();
+  expect((await air.status()).policyChanged).toBeUndefined();
+
+  await pro.exchangeAt(
+    "https://heisenberg.example",
+    (await air.exchangeAt("https://heisenberg.example"))!,
+  );
+  await air.exchangeAt(
+    "https://heisenberg.example",
+    (await pro.exchangeAt("https://heisenberg.example"))!,
+  );
+  air.setRelease("200", true);
+  pro.setRelease("200", true);
+  await air.share();
+  const newApprovalFrame = await air.exchangeAt("https://heisenberg.example");
+  await pro.exchangeAt("https://heisenberg.example", newApprovalFrame!);
+  expect(pro.writes()).toBe(1);
+  expect(pro.entries()[0]?.version).toBe("v0.0.200");
+
+  // A contacts file whose local device identity does not match still fails closed.
+  const tampered = fixture("MacBook Pro", newPolicy);
+  tampered.setDevices(JSON.stringify({ scope: "0".repeat(64), local: "wrong-local", peers: [] }));
+  await expect(tampered.status()).rejects.toThrow("Pairing policy changed.");
 });

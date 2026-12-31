@@ -174,7 +174,14 @@ export function SettingsAttestationRouteScreen() {
 
                 {linked.peers.length === 0 && !linked.pairing ? (
                   <Text className="text-sm text-foreground-muted">
-                    <T>No paired devices yet.</T>
+                    {linked.policyChanged ? (
+                      <T>
+                        Verification policy changed. Pair your devices again to resume automatic
+                        approval sync.
+                      </T>
+                    ) : (
+                      <T>No paired devices yet.</T>
+                    )}
                   </Text>
                 ) : null}
 

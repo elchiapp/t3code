@@ -55,7 +55,10 @@ export function createMobileDeviceVerifier(
             ? { environment_connection: { state: "not_configured" } }
             : {},
         targets: {
-          vmOrigin: operations.policy.environmentOrigins[0] ?? operations.policy.modelOrigin,
+          vmOrigin:
+            environmentKnown && environmentCovered
+              ? request.origin
+              : (operations.policy.environmentOrigins[0] ?? operations.policy.modelOrigin),
           proxyOrigin: operations.policy.modelOrigin,
           ...(operations.policy.inferenceOrigin
             ? { inferenceOrigin: operations.policy.inferenceOrigin }

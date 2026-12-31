@@ -1,6 +1,10 @@
 import "../i18n/messages.ts";
 import { describe, expect, it } from "vite-plus/test";
-import { createCertificateVerifier, createDesktopVerifier } from "./desktopVerifier.ts";
+import {
+  createCertificateVerifier,
+  createDesktopVerifier,
+  resolveDesktopSharingPolicy,
+} from "./desktopVerifier.ts";
 import { ClientAttestationGate, attestationReport } from "@t3tools/client-runtime/attestation";
 
 const origin = "https://vm.example:8446";
@@ -93,6 +97,53 @@ describe("desktop device verifier boundary", () => {
   it("accepts complete fresh local proof and the matching environment TLS key", async () => {
     const verify = createDesktopVerifier(services());
     expect((await verify({ origin })).phase).toBe("verified");
+  });
+  it("treats alternate allowed HTTPS origins on the same VM host as attested", async () => {
+    const alternate = "https://vm.example";
+    const multiPolicy = {
+      ...policy,
+      allowedEnvironmentOrigins: ["http://127.0.0.1:3773", origin, alternate],
+      inferenceOrigin: "https://inference.example",
+    };
+    const verify = createDesktopVerifier({
+      ...services(),
+      readPolicy: async () => multiPolicy,
+    });
+    const verified = await verify({ origin: alternate });
+    expect(verified.phase).toBe("verified");
+    expect(verified.targets?.vmOrigin).toBe(alternate);
+    expect(verified.checks.environment_connection?.state).toBe("verified");
+    const report = attestationReport(verified, true, "Heisenberg", {
+      instanceId: "tinfoil",
+      label: "Tinfoil",
+    });
+    expect(report.sections[0]?.result).not.toBe("Not attested");
+    expect(report.sections[0]?.result).not.toBe("Not configured");
+
+    const blocked = await createDesktopVerifier({
+      ...services(),
+      readPolicy: async () => multiPolicy,
+      readStatus: async () => ({
+        ...proof(),
+        ready: false,
+        checks: { ...proof().checks, inference: { state: "approval_required" } },
+      }),
+    })({ origin: alternate });
+    expect(blocked.phase).toBe("failed");
+    expect(blocked.targets?.vmOrigin).toBe(alternate);
+
+    expect(
+      resolveDesktopSharingPolicy({
+        ...multiPolicy,
+        tlsSpkiSha256: key,
+      }),
+    ).toEqual({
+      origin,
+      origins: [origin, alternate],
+      modelOrigin: multiPolicy.modelOrigin,
+      tlsSpkiSha256: key,
+      inferenceOrigin: multiPolicy.inferenceOrigin,
+    });
   });
   it("refuses a VM-provided verifier address", async () => {
     const verify = createDesktopVerifier({

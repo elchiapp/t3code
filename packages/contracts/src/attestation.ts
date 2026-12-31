@@ -116,6 +116,7 @@ export const DeviceSharingStatus = Schema.Struct({
   offers: Schema.Array(ApprovalPeer),
   peers: Schema.Array(ApprovalPeer),
   outgoing: Schema.optionalKey(ApprovalFrame),
+  policyChanged: Schema.optionalKey(Schema.Boolean),
 });
 export type DeviceSharingStatus = typeof DeviceSharingStatus.Type;
 export type DeviceSharing = (request: DeviceSharingRequest) => Promise<DeviceSharingStatus>;

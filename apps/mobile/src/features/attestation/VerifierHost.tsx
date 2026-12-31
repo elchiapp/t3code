@@ -20,7 +20,7 @@ import {
 import type { DeviceVersionOperations } from "@t3tools/client-runtime/attestation";
 import * as Schema from "effect/Schema";
 import { AttestationVersionReview } from "@t3tools/contracts/attestation";
-import { createMobileDeviceVerifier } from "./deviceVerifier";
+import { classifyMobileOriginStatus, createMobileDeviceVerifier } from "./deviceVerifier";
 import {
   type BundledMobilePolicy,
   pairedDeviceKeys,
@@ -83,6 +83,14 @@ async function collectProof(proofOrigin: string, input: unknown) {
   }
 }
 
+function tryReadBundledMobilePolicy(): BundledMobilePolicy | undefined {
+  try {
+    return readBundledMobilePolicy();
+  } catch {
+    return undefined;
+  }
+}
+
 function mobileSharingOrigins(policy: BundledMobilePolicy): ReadonlyArray<string> {
   const modelHost = new URL(policy.modelOrigin).hostname;
   const origins = policy.environmentOrigins.filter((url) => {
@@ -103,6 +111,7 @@ export function VerifierHost() {
   const documentId = useRef(0);
   const recoveries = useRef(0);
   const verify = useRef<((request: AttestationRequest) => Promise<AttestationStatus>) | null>(null);
+  const classify = useRef<((origin: string) => AttestationStatus) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(
     new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>(),
@@ -124,11 +133,16 @@ export function VerifierHost() {
       removeVersionOperations.current = null;
       cancelAttestationAuthentication();
       ready.current = false;
-      clientAttestation.setDeviceVerifier(async (request) =>
-        unavailableAttestation(
-          request.origin,
-          "Phone verification is unavailable. Sending requires confirmation.",
-        ),
+      const bundledPolicy = tryReadBundledMobilePolicy();
+      const unavailableMessage =
+        "Phone verification is unavailable. Sending requires confirmation.";
+      const statusFor = (origin: string) =>
+        bundledPolicy
+          ? classifyMobileOriginStatus(origin, bundledPolicy, "unavailable", unavailableMessage)
+          : unavailableAttestation(origin, unavailableMessage);
+      clientAttestation.setDeviceVerifier(
+        async (request) => statusFor(request.origin),
+        bundledPolicy ? statusFor : undefined,
       );
       for (const operation of pending.current.values())
         operation.reject(new Error("Verifier stopped"));
@@ -201,11 +215,13 @@ export function VerifierHost() {
       const invalidate = () => {
         verify.current = makeVerifier();
         if (ready.current) {
-          clientAttestation.setDeviceVerifier(verify.current);
+          clientAttestation.setDeviceVerifier(verify.current, classify.current ?? undefined);
           clientAttestation.versionsChanged();
         }
       };
       verify.current = makeVerifier();
+      classify.current = (origin) =>
+        classifyMobileOriginStatus(origin, policy, "checking", "Checking device verification…");
       let authenticating: string | undefined;
       const operations: DeviceApprovalOperations = {
         review: async (origin) => {
@@ -348,7 +364,8 @@ export function VerifierHost() {
     if (message.ready) {
       if (!verify.current) return;
       ready.current = true;
-      clientAttestation.setDeviceVerifier(verify.current);
+      recoveries.current = 0;
+      clientAttestation.setDeviceVerifier(verify.current, classify.current ?? undefined);
       removeVersionOperations.current?.();
       if (versionOperations.current)
         removeVersionOperations.current = registerDeviceVersionOperations(

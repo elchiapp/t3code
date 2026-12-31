@@ -316,14 +316,15 @@ describe("composer status for environments and providers without a TEE", () => {
     expect(report.summary).not.toMatch(/fail(ed)?\b(?!ure\.)|did not complete/i);
   };
 
-  const directProviders = [
-    { instanceId: "claudeAgent", label: "Claude" },
-    { instanceId: "codex", label: "Codex" },
+  const unattestedProviders = [
+    { instanceId: "claudeAgent", label: "Claude", suffix: "no TEE" },
+    { instanceId: "codex", label: "Codex", suffix: "no TEE" },
+    { instanceId: "antigravity", label: "Antigravity", suffix: "not configured" },
   ] as const;
 
-  it.each(directProviders)(
+  it.each(unattestedProviders)(
     "local Mac + $label is neutral and sends without an override",
-    async ({ instanceId, label }) => {
+    async ({ instanceId, label, suffix }) => {
       for (const readStatus of [async () => proof(), async () => blockedProof()]) {
         const local = "http://127.0.0.1:3219";
         const t = setup(readStatus);
@@ -335,12 +336,12 @@ describe("composer status for environments and providers without a TEE", () => {
         expect(t.gate.hasOverride(local, "chat", instanceId)).toBe(false);
         const report = t.report(local, instanceId, label);
         neutral(report);
-        expect(report.label).toBe(`Local device · ${label}: no TEE`);
+        expect(report.label).toBe(`Local device · ${label}: ${suffix}`);
       }
     },
   );
 
-  it.each(directProviders)(
+  it.each(unattestedProviders)(
     "another Mac outside the attestation policy + $label is neutral, even after a verifier error",
     async ({ instanceId, label }) => {
       // e.g. the Pro opened from the Air over Tailscale while the Tinfoil proof is healthy.

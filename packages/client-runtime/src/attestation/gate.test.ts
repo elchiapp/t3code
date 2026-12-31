@@ -369,6 +369,160 @@ describe("client attestation gate", () => {
     expect(gate.canSend(origin)).toBe(false);
     await expect(gate.authorize(origin)).rejects.toThrow("unavailable");
   });
+
+  it("awaits the newly installed verifier instead of prompting with a stale verifier-changed status", async () => {
+    const remoteMac = "http://100.84.28.120:3773";
+    const targets = {
+      vmOrigin: origin,
+      proxyOrigin: "https://host.example:8447",
+      inferenceOrigin: "https://inference.example",
+      inferenceProviderIds: ["tinfoil"],
+    };
+    const gate = make(async (request) => unavailableAttestation(request.origin));
+    let confirmations = 0;
+    gate.setOverrideConfirmation(async () => {
+      confirmations++;
+      return false;
+    });
+    await gate.refresh(remoteMac);
+    gate.setDeviceVerifier(async (request) => ({
+      ...good(),
+      origin: request.origin,
+      targets,
+      checks: {
+        ...good().checks,
+        environment_connection: { state: "not_configured" },
+        "inference:tinfoil": { state: "verified" },
+      },
+    }));
+
+    const authorization = await gate.authorizeWithOverride(remoteMac, "thread-1", "antigravity");
+    expect(authorization.allowed).toBe(true);
+    expect(authorization.requiresOverride).toBe(false);
+    expect(confirmations).toBe(0);
+    expect(gate.hasOverride(remoteMac, "thread-1", "antigravity")).toBe(false);
+  });
+
+  it("allows unattested environment + non-TEE provider immediately when verifier provides policy classification", async () => {
+    const remoteMac = "http://100.84.28.120:3773";
+    const targets = {
+      vmOrigin: origin,
+      proxyOrigin: "https://host.example:8447",
+      inferenceOrigin: "https://inference.example",
+      inferenceProviderIds: ["tinfoil"],
+    };
+    const classify = (targetOrigin: string): AttestationStatus => ({
+      origin: targetOrigin,
+      phase: "checking",
+      message: "Checking device verification…",
+      verifiedAt: null,
+      expiresAt: null,
+      targets: { ...targets, vmOrigin: targetOrigin === origin ? origin : origin },
+      checks:
+        targetOrigin === origin ? {} : { environment_connection: { state: "not_configured" } },
+    });
+    const slowProof = Promise.withResolvers<AttestationStatus>();
+    const gate = make(() => slowProof.promise);
+    let confirmations = 0;
+    gate.setOverrideConfirmation(async () => {
+      confirmations++;
+      return false;
+    });
+    gate.setDeviceVerifier(() => slowProof.promise, classify);
+
+    // Unattested Mac + non-TEE provider proceeds immediately without waiting on the slow VM proof.
+    const macAntigravity = await gate.authorizeWithOverride(remoteMac, "thread-1", "antigravity");
+    expect(macAntigravity.allowed).toBe(true);
+    expect(confirmations).toBe(0);
+
+    // Protected targets (Tinfoil on Mac, or any provider on the VM) still wait for real proof.
+    expect(gate.canProceed(remoteMac, "tinfoil")).toBe(false);
+    expect(gate.canProceed(origin, "antigravity")).toBe(false);
+    const macTinfoil = gate.authorizeWithOverride(remoteMac, "thread-2", "tinfoil");
+    slowProof.resolve({
+      ...good(),
+      origin: remoteMac,
+      targets,
+      checks: {
+        ...good().checks,
+        environment_connection: { state: "not_configured" },
+        "inference:tinfoil": { state: "verified" },
+      },
+    });
+    expect((await macTinfoil).allowed).toBe(true);
+    expect(confirmations).toBe(0);
+  });
+
+  it("re-verifies with the new verifier when replaced mid-send for an interactive thread", async () => {
+    const remoteMac = "http://100.84.28.120:3773";
+    const targets = {
+      vmOrigin: origin,
+      proxyOrigin: "https://host.example:8447",
+      inferenceOrigin: "https://inference.example",
+      inferenceProviderIds: ["tinfoil"],
+    };
+    let finishOld: (status: AttestationStatus) => void = () => {};
+    const gate = make(
+      () =>
+        new Promise((resolve) => {
+          finishOld = resolve;
+        }),
+    );
+    let confirmations = 0;
+    gate.setOverrideConfirmation(async () => {
+      confirmations++;
+      return false;
+    });
+    const sending = gate.authorizeWithOverride(remoteMac, "thread-1", "antigravity");
+    await Promise.resolve();
+    gate.setDeviceVerifier(async (request) => ({
+      ...good(),
+      origin: request.origin,
+      targets,
+      checks: {
+        ...good().checks,
+        environment_connection: { state: "not_configured" },
+        "inference:tinfoil": { state: "verified" },
+      },
+    }));
+    finishOld(unavailableAttestation(remoteMac));
+    const authorization = await sending;
+    expect(authorization.allowed).toBe(true);
+    expect(confirmations).toBe(0);
+  });
+
+  it("immediately refreshes watched environments when the device verifier changes", async () => {
+    const remoteMac = "http://100.84.28.120:3773";
+    const targets = {
+      vmOrigin: origin,
+      proxyOrigin: "https://host.example:8447",
+      inferenceOrigin: "https://inference.example",
+      inferenceProviderIds: ["tinfoil"],
+    };
+    const gate = make(async (request) => unavailableAttestation(request.origin));
+    let resolved = false;
+    const updated = new Promise<void>((resolve) => {
+      gate.subscribe(remoteMac, () => {
+        if (!resolved && gate.canProceed(remoteMac, "antigravity")) {
+          resolved = true;
+          resolve();
+        }
+      });
+    });
+    await gate.refresh(remoteMac);
+    gate.setDeviceVerifier(async (request) => ({
+      ...good(),
+      origin: request.origin,
+      targets,
+      checks: {
+        ...good().checks,
+        environment_connection: { state: "not_configured" },
+        "inference:tinfoil": { state: "verified" },
+      },
+    }));
+    await updated;
+    expect(gate.canProceed(remoteMac, "antigravity")).toBe(true);
+  });
   it("keeps a current lease visible during background checking but waits before dispatch", async () => {
     let calls = 0;
     let finish: (status: AttestationStatus) => void = () => {};

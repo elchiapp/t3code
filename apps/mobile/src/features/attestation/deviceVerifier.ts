@@ -30,6 +30,56 @@ export interface MobileProofOperations {
   readonly verifyInference: () => Promise<{ readonly state: string; readonly detail: string }>;
 }
 
+export function classifyMobileOriginStatus(
+  origin: string,
+  policy: MobileProofPolicy,
+  phase: "checking" | "unavailable",
+  message: string,
+): AttestationStatus {
+  let valid = false;
+  try {
+    const url = new URL(origin);
+    valid =
+      ["http:", "https:"].includes(url.protocol) &&
+      !url.username &&
+      !url.password &&
+      url.origin === origin;
+  } catch {
+    valid = false;
+  }
+  if (!valid) {
+    return {
+      origin,
+      phase,
+      message,
+      verifiedAt: null,
+      expiresAt: null,
+      checks: {},
+    };
+  }
+  const covered = policy.environmentOrigins.includes(origin);
+  const hasInference = Boolean(policy.inferenceOrigin);
+  return {
+    origin,
+    phase,
+    message,
+    verifiedAt: null,
+    expiresAt: null,
+    targets: {
+      vmOrigin: covered ? origin : (policy.environmentOrigins[0] ?? policy.modelOrigin),
+      proxyOrigin: policy.modelOrigin,
+      ...(policy.inferenceOrigin ? { inferenceOrigin: policy.inferenceOrigin } : {}),
+      inferenceProviderIds: hasInference ? (policy.inferenceProviderIds ?? ["tinfoil"]) : [],
+    },
+    checks: covered
+      ? {}
+      : {
+          environment_connection: { state: "not_configured" },
+          ...(hasInference ? {} : { inference: { state: "not_configured" } }),
+        },
+  };
+}
+
 export function createMobileDeviceVerifier(
   operations: MobileProofOperations,
   now = Date.now,

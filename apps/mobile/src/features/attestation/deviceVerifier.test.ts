@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { createMobileDeviceVerifier, type MobileProofOperations } from "./deviceVerifier";
+import {
+  classifyMobileOriginStatus,
+  createMobileDeviceVerifier,
+  type MobileProofOperations,
+} from "./deviceVerifier";
+import { ClientAttestationGate, attestationReport } from "@t3tools/client-runtime/attestation";
 
 const origin = "https://vm.example:8446";
 function fixture() {
@@ -194,5 +199,60 @@ describe("phone-side verification", () => {
       () => now,
     );
     expect((await verify({ origin })).phase).toBe("failed");
+  });
+  it("classifies unattested environments from bundled policy without weakening VM or TEE checks", async () => {
+    const { operations } = fixture();
+    const policy = {
+      ...operations.policy,
+      inferenceOrigin: "https://inference.example",
+      inferenceProviderIds: ["tinfoil"],
+    };
+    const walter = "http://100.84.28.120:3773";
+    const statusFor = (targetOrigin: string) =>
+      classifyMobileOriginStatus(
+        targetOrigin,
+        policy,
+        "unavailable",
+        "Phone verification is unavailable. Sending requires confirmation.",
+      );
+    const gate = new ClientAttestationGate(
+      async (request) => statusFor(request.origin),
+      () => 0,
+      () => 0,
+    );
+    let confirmations = 0;
+    gate.setOverrideConfirmation(async () => {
+      confirmations++;
+      return false;
+    });
+    gate.setDeviceVerifier(async (request) => statusFor(request.origin), statusFor);
+
+    // Walter + Antigravity: nothing to attest -> allowed immediately, neutral report, no prompt.
+    const walterAntigravity = await gate.authorizeWithOverride(walter, "thread-1", "antigravity");
+    expect(walterAntigravity.allowed).toBe(true);
+    expect(confirmations).toBe(0);
+    const report = attestationReport(gate.get(walter, "antigravity"), false, "Walter", {
+      instanceId: "antigravity",
+      label: "Antigravity",
+    });
+    expect(report.tone).toBe("gray");
+    expect(report.label).toBe("Environment: not attested · Antigravity: not configured");
+
+    // Walter + Tinfoil and VM + Antigravity still fail closed when phone verifier is unavailable.
+    expect((await gate.authorizeWithOverride(walter, "thread-2", "tinfoil")).allowed).toBe(false);
+    expect((await gate.authorizeWithOverride(origin, "thread-3", "antigravity")).allowed).toBe(
+      false,
+    );
+    expect(confirmations).toBe(2);
+
+    // Malformed origins stay fail-closed.
+    const invalid = classifyMobileOriginStatus(
+      "http://user:pass@100.84.28.120:3773",
+      policy,
+      "unavailable",
+      "Unavailable",
+    );
+    expect(invalid.targets).toBeUndefined();
+    expect(invalid.checks).toEqual({});
   });
 });

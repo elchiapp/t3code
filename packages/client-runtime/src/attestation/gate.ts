@@ -90,6 +90,7 @@ export function unavailableAttestation(
 interface Entry {
   status: AttestationStatus;
   deadline: number;
+  checkedGeneration: number;
   pending: Promise<AttestationStatus> | undefined;
   listeners: Set<() => void>;
   timer: AbortController | undefined;
@@ -114,6 +115,7 @@ export class ClientAttestationGate {
   private readonly entries = new Map<string, Entry>();
   private readonly overriddenThreads = new Map<string, Set<string>>();
   private verify: (request: AttestationRequest) => Promise<AttestationStatus>;
+  private classify: ((origin: string) => AttestationStatus | undefined) | undefined;
   private generation = 0;
   private confirmOverride: ((request: AttestationConfirmation) => Promise<boolean>) | undefined;
   private readonly pendingConfirmations = new Map<string, Promise<boolean>>();
@@ -142,25 +144,44 @@ export class ClientAttestationGate {
     return this.monotonic() - this.versionChangedAt < VERSION_CHANGE_WINDOW_MS;
   }
 
-  setDeviceVerifier(verify: (request: AttestationRequest) => Promise<AttestationStatus>): void {
+  private classifyOrigin(origin: string): AttestationStatus | undefined {
+    const classified = this.classify?.(origin);
+    if (!classified || classified.origin !== origin || classified.phase === "verified")
+      return undefined;
+    return classified;
+  }
+
+  private resetVerifier(
+    verify: (request: AttestationRequest) => Promise<AttestationStatus>,
+    classify: ((origin: string) => AttestationStatus | undefined) | undefined,
+    refreshMode: "check" | "force",
+  ): void {
     this.generation++;
     this.verify = verify;
+    this.classify = classify;
     this.overriddenThreads.clear();
     for (const [origin, entry] of this.entries) {
       entry.timer?.abort();
-      entry.status = unavailableAttestation(
-        origin,
-        "Device verifier changed. Fresh verification is required.",
-      );
+      entry.status =
+        this.classifyOrigin(origin) ??
+        unavailableAttestation(origin, "Device verifier changed. Fresh verification is required.");
       entry.deadline = 0;
       entry.pending = undefined;
       this.emit(entry);
-      this.schedule(origin, entry);
+      if (entry.listeners.size > 0) void this.refresh(origin, refreshMode === "force");
+      else this.schedule(origin, entry);
     }
   }
 
+  setDeviceVerifier(
+    verify: (request: AttestationRequest) => Promise<AttestationStatus>,
+    classify?: (origin: string) => AttestationStatus | undefined,
+  ): void {
+    this.resetVerifier(verify, classify, "check");
+  }
+
   invalidate(): void {
-    this.setDeviceVerifier(this.verify);
+    this.resetVerifier(this.verify, this.classify, "check");
   }
 
   /**
@@ -170,9 +191,7 @@ export class ClientAttestationGate {
    */
   versionsChanged(): void {
     this.versionChangedAt = this.monotonic();
-    this.invalidate();
-    for (const [origin, entry] of this.entries)
-      if (entry.listeners.size > 0) void this.refresh(origin, true);
+    this.resetVerifier(this.verify, this.classify, "force");
     for (const listener of this.versionChangeListeners) listener();
   }
 
@@ -193,11 +212,12 @@ export class ClientAttestationGate {
     let entry = this.entries.get(origin);
     if (!entry) {
       entry = {
-        status: {
+        status: this.classifyOrigin(origin) ?? {
           ...unavailableAttestation(origin, "Checking device verification…"),
           phase: "checking",
         },
         deadline: 0,
+        checkedGeneration: -1,
         pending: undefined,
         listeners: new Set(),
         timer: undefined,
@@ -376,6 +396,10 @@ export class ClientAttestationGate {
 
   moveOverride(origin: string, draftId: string, threadId: string): void {
     if (draftId === threadId) return;
+    const draftProvider = this.threadProviders.get(JSON.stringify([origin, draftId]));
+    if (draftProvider && !this.threadProviders.has(JSON.stringify([origin, threadId]))) {
+      this.threadProviders.set(JSON.stringify([origin, threadId]), draftProvider);
+    }
     const threads = this.overriddenThreads.get(origin);
     if (!threads?.delete(draftId)) return;
     threads.add(threadId);
@@ -405,7 +429,11 @@ export class ClientAttestationGate {
       await Promise.resolve();
       try {
         const status = await this.verify({ origin, refresh: force });
-        if (generation !== this.generation) return entry.status;
+        if (generation !== this.generation)
+          return unavailableAttestation(
+            origin,
+            "Device verifier changed. Fresh verification is required.",
+          );
         if (status.origin !== origin)
           throw new Error("Verification belongs to another environment.");
         if (
@@ -429,7 +457,11 @@ export class ClientAttestationGate {
         entry.deadline =
           monotonicStarted + (expiresAt === null ? 0 : Math.max(0, expiresAt - started));
       } catch (error) {
-        if (generation !== this.generation) return entry.status;
+        if (generation !== this.generation)
+          return unavailableAttestation(
+            origin,
+            "Device verifier changed. Fresh verification is required.",
+          );
         entry.status = {
           origin,
           phase: "failed",
@@ -446,6 +478,7 @@ export class ClientAttestationGate {
         entry.deadline = 0;
       } finally {
         if (generation === this.generation) {
+          entry.checkedGeneration = generation;
           entry.pending = undefined;
           this.emit(entry);
           this.schedule(origin, entry);
@@ -496,16 +529,41 @@ export class ClientAttestationGate {
       if (requiresVersionApproval(status)) return this.versionApprovalBlocked(origin, status);
       return { status, allowed: true, requiresOverride: false };
     }
+    const entry = this.entry(origin);
     const known = this.get(origin, provider);
+    const startGeneration = this.generation;
     if (
       this.confirmOverride &&
       threadId &&
+      entry.checkedGeneration === this.generation &&
       known.phase !== "checking" &&
       !protectedTarget(known) &&
       !this.canSend(origin, provider)
     )
       void this.refresh(origin, false);
-    else await this.refresh(origin, false);
+    else {
+      await this.refresh(origin, false);
+      if (this.generation !== startGeneration) {
+        if (threadId !== null && threadId !== "") {
+          const current = this.get(origin, provider);
+          if (
+            this.canProceed(origin, provider) &&
+            attestationScope(current).required.every((key) => absent(current.checks[key]?.state))
+          )
+            return { status: current, allowed: true, requiresOverride: false };
+          await this.refresh(origin, false);
+        } else {
+          return {
+            status: unavailableAttestation(
+              origin,
+              "Device verifier changed. Fresh verification is required.",
+            ),
+            allowed: false,
+            requiresOverride: false,
+          };
+        }
+      }
+    }
     const refreshed = this.get(origin, provider);
     if (requiresVersionApproval(refreshed)) return this.versionApprovalBlocked(origin, refreshed);
     if (this.canProceed(origin, provider))

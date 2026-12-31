@@ -75,6 +75,7 @@ const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
 const BuildArch = Schema.Literals(["arm64", "x64", "universal"]);
 
 const WorkspaceConfig = Schema.Struct({
+  minimumReleaseAgeExclude: Schema.optional(Schema.Array(Schema.String)),
   catalog: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   overrides: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   patchedDependencies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
@@ -83,6 +84,7 @@ const WorkspaceConfig = Schema.Struct({
 type WorkspaceConfig = typeof WorkspaceConfig.Type;
 
 const StageWorkspaceConfig = Schema.Struct({
+  minimumReleaseAgeExclude: Schema.optional(Schema.Array(Schema.String)),
   enableGlobalVirtualStore: Schema.optional(Schema.Boolean),
   supportedArchitectures: Schema.Struct({
     os: Schema.Array(Schema.String),
@@ -4305,7 +4307,15 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     patchedDependencies: stagePatchedDependencies,
     overrides: resolvedOverrides,
   });
-  const stageWorkspaceConfigString = yield* encodeStageWorkspaceConfig(stageWorkspaceConfig);
+  // The staged install has its own workspace. Carry over only the exact Electron pin.
+  const electronPin = `electron@${electronVersion}`;
+  const stageWorkspaceConfigString = yield* encodeStageWorkspaceConfig({
+    ...stageWorkspaceConfig,
+    ...(/^\d+\.\d+\.\d+$/u.test(electronVersion) &&
+    workspaceConfig.minimumReleaseAgeExclude?.includes(electronPin)
+      ? { minimumReleaseAgeExclude: [electronPin] }
+      : {}),
+  });
   yield* fs.writeFileString(
     path.join(stageAppDir, "pnpm-workspace.yaml"),
     stageWorkspaceConfigString,

@@ -1,5 +1,8 @@
 import type { DeviceSharingRequest, DeviceSharingStatus } from "@t3tools/contracts/attestation";
 import {
+  canReviewAttestationVersions,
+  clientAttestation,
+  defaultAttestationReviewOrigin,
   deviceSharing,
   subscribeDeviceVersionOperations,
 } from "@t3tools/client-runtime/attestation";
@@ -12,12 +15,23 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { VersionReview } from "../attestation/VersionReview";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 
 export function SettingsAttestationRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const canReview = useSyncExternalStore(
+    subscribeDeviceVersionOperations,
+    canReviewAttestationVersions,
+    () => false,
+  );
+  const reviewOrigin = useSyncExternalStore(
+    subscribeDeviceVersionOperations,
+    defaultAttestationReviewOrigin,
+    () => undefined,
+  );
   const sharing = useSyncExternalStore(
     subscribeDeviceVersionOperations,
     deviceSharing,
@@ -89,6 +103,28 @@ export function SettingsAttestationRouteScreen() {
         contentContainerClassName="gap-4 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        <SettingsSection
+          title={gt`Approved versions`}
+          footer={gt`Review, approve, or revoke attested private server and inference builds on this device.`}
+        >
+          <View className="gap-3 p-4">
+            {!canReview || !reviewOrigin ? (
+              <View className="flex-row items-center gap-2">
+                <AppActivityIndicator colorClassName="accent-foreground-muted" />
+                <Text className="text-sm text-foreground-muted">
+                  <T>Starting device verifier…</T>
+                </Text>
+              </View>
+            ) : (
+              <VersionReview
+                origin={reviewOrigin}
+                onChanged={() => void clientAttestation.refresh(reviewOrigin)}
+                management
+              />
+            )}
+          </View>
+        </SettingsSection>
+
         <SettingsSection
           title={gt`Paired devices`}
           footer={gt`Pair your other T3 devices so approving an attestation update on one device approves it across all of them.`}

@@ -1,28 +1,74 @@
 import type { DeviceSharingRequest, DeviceSharingStatus } from "@t3tools/contracts/attestation";
 import {
   canConfigureAttestationAuthentication,
+  canReviewAttestationVersions,
+  clientAttestation,
   configureAttestationAuthentication,
+  defaultAttestationReviewOrigin,
   deviceSharing,
+  requiresVersionApproval,
   subscribeDeviceVersionOperations,
 } from "@t3tools/client-runtime/attestation";
 import { T, useGT } from "gt-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { useOriginAttestation } from "../../attestation/useOriginAttestation";
 import { cn } from "../../lib/utils";
+import {
+  type EnvironmentPresentation,
+  useEnvironmentHttpBaseUrl,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
+import { AttestationVersionReview } from "../chat/AttestationVersionReview";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
+function firstHttpOrigin(environments: ReadonlyArray<EnvironmentPresentation>): string | null {
+  for (const environment of environments) {
+    if (!environment.displayUrl) continue;
+    try {
+      const url = new URL(environment.displayUrl);
+      if (url.protocol === "http:" || url.protocol === "https:") return url.origin;
+    } catch {}
+  }
+  return null;
+}
+
 export function AttestationSettings() {
   const gt = useGT();
   const setting = useSearchableSetting();
+  const canReview = useSyncExternalStore(
+    subscribeDeviceVersionOperations,
+    canReviewAttestationVersions,
+    () => false,
+  );
+  const defaultReviewOrigin = useSyncExternalStore(
+    subscribeDeviceVersionOperations,
+    defaultAttestationReviewOrigin,
+    () => undefined,
+  );
   const sharing = useSyncExternalStore(
     subscribeDeviceVersionOperations,
     deviceSharing,
     () => undefined,
   );
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const primaryBaseUrl = useEnvironmentHttpBaseUrl(primaryEnvironmentId);
+  const { environments } = useEnvironments();
+  const probeBaseUrl = primaryBaseUrl ?? firstHttpOrigin(environments);
+  const attestation = useOriginAttestation(canReview ? probeBaseUrl : null);
+  const reviewOrigin = attestation.status.targets?.vmOrigin ?? defaultReviewOrigin;
+  const needsApproval = requiresVersionApproval(attestation.status);
+  const checkingTargets =
+    canReview && !reviewOrigin && probeBaseUrl !== null && attestation.status.phase === "checking";
+  const refreshVersions = () => {
+    attestation.retry();
+    clientAttestation.versionsChanged();
+  };
   const canConfigureAuth = canConfigureAttestationAuthentication();
   const [linked, setLinked] = useState<DeviceSharingStatus | null>(null);
   const [busy, setBusy] = useState(false);
@@ -83,6 +129,65 @@ export function AttestationSettings() {
 
   return (
     <SettingsPageContainer>
+      <SettingsSection
+        {...setting("attestation-approved-versions")}
+        description={gt`Review, approve, or revoke attested private server and inference builds on this device.`}
+        headerAction={
+          canReview && reviewOrigin ? (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={attestation.status.phase === "checking"}
+              onClick={refreshVersions}
+            >
+              <T>Check again</T>
+            </Button>
+          ) : undefined
+        }
+      >
+        {!canReview ? (
+          <div className={ITEM_ROW_CLASSNAME}>
+            <p className="text-xs text-muted-foreground">
+              <T>
+                Reviewing and approving builds is available in the installed T3 Attested desktop and
+                mobile apps.
+              </T>
+            </p>
+          </div>
+        ) : reviewOrigin ? (
+          <div className={ITEM_ROW_CLASSNAME}>
+            <AttestationVersionReview
+              origin={reviewOrigin}
+              onChanged={attestation.retry}
+              needsApproval={needsApproval}
+              management
+            />
+          </div>
+        ) : checkingTargets ? (
+          <div className={ITEM_ROW_CLASSNAME}>
+            <div className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Spinner size="sm" />
+              <span>
+                <T>Checking update information…</T>
+              </span>
+            </div>
+          </div>
+        ) : (
+          <div className={ITEM_ROW_CLASSNAME}>
+            <div className={ITEM_ROW_INNER_CLASSNAME}>
+              <p className="text-xs text-muted-foreground">
+                <T>No attested environment is configured on this device.</T>
+              </p>
+              {probeBaseUrl !== null && (
+                <Button size="xs" variant="outline" onClick={refreshVersions}>
+                  <T>Check again</T>
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </SettingsSection>
+
       <SettingsSection
         {...setting("attestation-paired-devices")}
         description={gt`Pair your other T3 devices so approving an attestation update on one device approves it across all of them.`}

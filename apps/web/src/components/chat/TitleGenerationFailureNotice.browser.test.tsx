@@ -187,6 +187,105 @@ it("keeps pointing at the remote machine when no paired devices are configured",
   }
 });
 
+it("reviews and approves both VM firmware and inference updates from the blocked-title modal", async () => {
+  const decided: Array<{ reviewId: string; action: string }> = [];
+  let firmwareApproved = false;
+  let inferenceApproved = false;
+  let recheckCount = 0;
+  const unregister = registerDeviceVersionOperations({
+    review: async () => [
+      {
+        id: firmwareApproved ? "fw-2" : "fw-1",
+        origin: "https://vm.example:8446",
+        component: "vm-firmware",
+        targetOrigin: "https://vm.example:8447",
+        binding: "a".repeat(64),
+        vendor: "Google",
+        title: "VM boot firmware (UEFI)",
+        version: "1001116247",
+        fingerprint: "d".repeat(96),
+        previousVersion: null,
+        previousFingerprint: null,
+        eligible: true,
+        approvalState: firmwareApproved ? "approved" : "required",
+        explanation: "Firmware evidence checks passed.",
+        changes: [],
+        links: [],
+        sourceAvailability: "Source identified.",
+        expiresAt: 4_102_444_800_000,
+      },
+      {
+        id: inferenceApproved ? "inf-2" : "inf-1",
+        origin: "https://vm.example:8446",
+        component: "inference-release",
+        targetOrigin: "https://inference.example",
+        binding: "tinfoilsh/confidential-model-router",
+        vendor: "Tinfoil",
+        title: "Inference software release",
+        version: "v0.0.200",
+        fingerprint: "b".repeat(64),
+        previousVersion: "v0.0.193",
+        previousFingerprint: "c".repeat(64),
+        eligible: true,
+        approvalState: inferenceApproved ? "approved" : "required",
+        explanation: "Inference evidence checks passed.",
+        changes: [],
+        links: [],
+        sourceAvailability: "Source identified.",
+        expiresAt: 4_102_444_800_000,
+      },
+    ],
+    decide: async (decision) => {
+      if (decision.action === "approve") {
+        decided.push(decision);
+        if (decision.reviewId === "fw-1") firmwareApproved = true;
+        if (decision.reviewId === "inf-1") inferenceApproved = true;
+        return "approved";
+      }
+      return "cancelled";
+    },
+  });
+  try {
+    await using screen = await render(
+      <TitleGenerationFailureNotice
+        failure={{
+          ...blocked,
+          message:
+            "Title generation uses tinfoil (deepseek-v4-1-flash), and its attestation gate blocked the request (hardware, inference, tls_key_commitment). A pending attestation update may need review. The previous title was kept.",
+        }}
+        regenerating={false}
+        canRetry
+        onRetry={() => {}}
+        environmentLabel="Marco's MacBook Air"
+        attestation={{
+          origin: "http://127.0.0.1:3773",
+          vmOrigin: "https://vm.example:8446",
+          recheck: () => {
+            recheckCount += 1;
+          },
+        }}
+      />,
+    );
+    await screen.getByRole("button", { name: "Title blocked by attestation" }).click();
+    await expect.element(page.getByText("Private server")).toBeVisible();
+    await expect.element(page.getByText("Tinfoil")).toBeVisible();
+
+    const buttons = page.getByRole("button", { name: "Approve update" });
+    await buttons.first().click();
+    await expect.poll(() => decided).toEqual([{ reviewId: "fw-1", action: "approve" }]);
+    await page.getByRole("button", { name: "Approve update" }).click();
+    await expect
+      .poll(() => decided)
+      .toEqual([
+        { reviewId: "fw-1", action: "approve" },
+        { reviewId: "inf-1", action: "approve" },
+      ]);
+    expect(recheckCount).toBe(2);
+  } finally {
+    unregister();
+  }
+});
+
 it("disables retry while a title is being generated or without permission", async () => {
   await using screen = await render(
     <TitleGenerationFailureNotice failure={blocked} regenerating canRetry onRetry={() => {}} />,

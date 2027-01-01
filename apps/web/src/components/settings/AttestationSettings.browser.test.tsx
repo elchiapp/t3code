@@ -131,4 +131,96 @@ describe("AttestationSettings", () => {
       unregister();
     }
   });
+
+  it("reviews and approves pending VM firmware and inference updates directly from Settings", async () => {
+    const decided: Array<{ reviewId: string; action: string }> = [];
+    let firmwareApproved = false;
+    let inferenceApproved = false;
+    let reviewCalls = 0;
+
+    const unregister = registerDeviceVersionOperations({
+      defaultReviewOrigin: "https://vm.example:8446",
+      review: async () => {
+        reviewCalls += 1;
+        return [
+          {
+            id: firmwareApproved ? "fw-2" : "fw-1",
+            origin: "https://vm.example:8446",
+            component: "vm-firmware",
+            targetOrigin: "https://vm.example:8447",
+            binding: "a".repeat(64),
+            vendor: "Google",
+            title: "VM boot firmware (UEFI)",
+            version: "1001116247",
+            fingerprint: "d".repeat(96),
+            previousVersion: null,
+            previousFingerprint: null,
+            eligible: true,
+            approvalState: firmwareApproved ? "approved" : "required",
+            explanation: "Firmware evidence checks passed.",
+            changes: [],
+            links: [],
+            sourceAvailability: "Source identified.",
+            expiresAt: 4_102_444_800_000,
+          },
+          {
+            id: inferenceApproved ? "inf-2" : "inf-1",
+            origin: "https://vm.example:8446",
+            component: "inference-release",
+            targetOrigin: "https://inference.example",
+            binding: "tinfoilsh/confidential-model-router",
+            vendor: "Tinfoil",
+            title: "Inference software release",
+            version: "v0.0.200",
+            fingerprint: "b".repeat(64),
+            previousVersion: "v0.0.193",
+            previousFingerprint: "c".repeat(64),
+            eligible: true,
+            approvalState: inferenceApproved ? "approved" : "required",
+            explanation: "Inference evidence checks passed.",
+            changes: [],
+            links: [],
+            sourceAvailability: "Source identified.",
+            expiresAt: 4_102_444_800_000,
+          },
+        ];
+      },
+      decide: async (decision) => {
+        if (decision.action === "approve") {
+          decided.push(decision);
+          if (decision.reviewId === "fw-1") firmwareApproved = true;
+          if (decision.reviewId === "inf-1") inferenceApproved = true;
+          return "approved";
+        }
+        return "cancelled";
+      },
+    });
+
+    try {
+      await using screen = await render(<AttestationSettings />);
+      await expect.element(screen.getByText("Approved versions")).toBeVisible();
+      await expect.element(screen.getByText("Private server")).toBeVisible();
+      await expect.element(screen.getByText("Tinfoil")).toBeVisible();
+
+      await screen.getByRole("button", { name: "Approve update" }).first().click();
+      await expect.poll(() => decided).toEqual([{ reviewId: "fw-1", action: "approve" }]);
+
+      await screen.getByRole("button", { name: "Approve update" }).click();
+      await expect
+        .poll(() => decided)
+        .toEqual([
+          { reviewId: "fw-1", action: "approve" },
+          { reviewId: "inf-1", action: "approve" },
+        ]);
+      await expect
+        .element(screen.getByRole("button", { name: "Approve update" }))
+        .not.toBeInTheDocument();
+
+      const beforeRecheck = reviewCalls;
+      await screen.getByRole("button", { name: "Check again" }).click();
+      await expect.poll(() => reviewCalls).toBeGreaterThan(beforeRecheck);
+    } finally {
+      unregister();
+    }
+  });
 });

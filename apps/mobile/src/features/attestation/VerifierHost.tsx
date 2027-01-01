@@ -326,6 +326,8 @@ export function VerifierHost() {
         : undefined;
       stopSharing = sharing?.stop;
       versionOperations.current = {
+        defaultReviewOrigin:
+          mobileSharingOrigins(policy)[0] ?? policy.environmentOrigins[0] ?? policy.modelOrigin,
         ...(sharing ? { deviceSharing: sharing.run } : {}),
         review: (origin) => approvals.review(origin),
         decide: (decision) => {

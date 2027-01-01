@@ -2,6 +2,7 @@ import { useMessages } from "gt-react";
 import { useSyncExternalStore } from "react";
 import {
   canConfigureAttestationAuthentication,
+  canReviewAttestationVersions,
   deviceSharing,
   subscribeDeviceVersionOperations,
 } from "@t3tools/client-runtime/attestation";
@@ -32,14 +33,19 @@ export function useHasSecretProvidersEnvironment() {
   );
 }
 
-/** True when this client supports device pairing or local approval setup for attestation. */
+/** True when this client supports version approvals, device pairing, or local approval setup for attestation. */
 export function useHasAttestationSettings() {
+  const canReview = useSyncExternalStore(
+    subscribeDeviceVersionOperations,
+    canReviewAttestationVersions,
+    () => false,
+  );
   const sharing = useSyncExternalStore(
     subscribeDeviceVersionOperations,
     deviceSharing,
     () => undefined,
   );
-  return sharing !== undefined || canConfigureAttestationAuthentication();
+  return canReview || sharing !== undefined || canConfigureAttestationAuthentication();
 }
 
 export function useAvailableSettingsSearchItems() {

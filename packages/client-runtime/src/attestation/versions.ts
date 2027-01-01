@@ -6,6 +6,7 @@ import type {
 import type { DesktopBridge } from "@t3tools/contracts/ipc";
 
 export interface DeviceVersionOperations {
+  readonly defaultReviewOrigin?: string;
   readonly deviceSharing?: DeviceSharing;
   readonly review: (origin: string) => Promise<ReadonlyArray<AttestationVersionReview>>;
   readonly decide: (
@@ -121,6 +122,10 @@ export function registerDeviceVersionOperations(next: DeviceVersionOperations): 
 
 export function canReviewAttestationVersions(): boolean {
   return operations() !== undefined;
+}
+
+export function defaultAttestationReviewOrigin(): string | undefined {
+  return operations()?.defaultReviewOrigin;
 }
 
 export function canConfigureAttestationAuthentication(): boolean {

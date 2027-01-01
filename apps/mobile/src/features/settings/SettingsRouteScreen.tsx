@@ -19,6 +19,7 @@ import { useNavigationState } from "@react-navigation/native";
 import { use, useSyncExternalStore, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import {
+  canReviewAttestationVersions,
   deviceSharing,
   subscribeDeviceVersionOperations,
 } from "@t3tools/client-runtime/attestation";
@@ -117,12 +118,17 @@ interface SettingsListSection {
 
 function useAttestationRow(): readonly SettingsListRow[] {
   const gt = useGT();
+  const canReview = useSyncExternalStore(
+    subscribeDeviceVersionOperations,
+    canReviewAttestationVersions,
+    () => false,
+  );
   const sharing = useSyncExternalStore(
     subscribeDeviceVersionOperations,
     deviceSharing,
     () => undefined,
   );
-  if (!sharing) return [];
+  if (!canReview && !sharing) return [];
   return [
     {
       id: "SettingsAttestation",

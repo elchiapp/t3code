@@ -32,6 +32,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`pair devices`,
     msg({ context: "settings search keyword" })`paired devices`,
     msg({ context: "settings search keyword" })`approvals`,
+    msg({ context: "settings search keyword" })`approved versions`,
+    msg({ context: "settings search keyword" })`firmware`,
     msg({ context: "settings search keyword" })`trust`,
     msg({ context: "settings search keyword" })`unpair`,
     msg({ context: "settings search keyword" })`biometric`,

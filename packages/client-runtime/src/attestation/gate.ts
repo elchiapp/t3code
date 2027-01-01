@@ -17,6 +17,7 @@ export {
   deviceSharing,
   shareVersion,
   canReviewAttestationVersions,
+  defaultAttestationReviewOrigin,
   reviewAttestationVersions,
   decideAttestationVersion,
   sameReviewedVersion,

@@ -119,6 +119,19 @@ describe("searchSettings", () => {
       ).map((item) => item.to);
       expect(navPaths.includes("/settings/attestation")).toBe(enabled);
       expect(searchPaths.includes("/settings/attestation")).toBe(enabled);
+      const versionIds = searchSettings(
+        "approved versions",
+        filterAvailableSettingsSearchItems({
+          hasCloudPublicConfig: false,
+          hasEnvironment: false,
+          hasProviderSettingsEnvironment: false,
+          canManageLocalBackend: false,
+          isWslSettingsRowVisible: false,
+          hasThreadAutoSettlement: false,
+          hasAttestationSettings: enabled,
+        }),
+      ).map((item) => item.id);
+      expect(versionIds.includes("attestation-approved-versions")).toBe(enabled);
     }
   });
 

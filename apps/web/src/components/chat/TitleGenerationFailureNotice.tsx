@@ -187,7 +187,6 @@ export function TitleGenerationFailureNotice({
                     <AttestationVersionReview
                       origin={reviewOrigin}
                       onChanged={() => attestation?.recheck?.()}
-                      components={["inference-release"]}
                       needsApproval
                       management={!isLocal}
                     />

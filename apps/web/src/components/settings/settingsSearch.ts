@@ -1832,6 +1832,17 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "attestation-approved-versions",
+    title: msg("Approved versions"),
+    to: "/settings/attestation",
+    searchTerms: [
+      msg(
+        "attestation approved versions pending updates firmware uefi tinfoil approve revoke review",
+      ),
+    ],
+    attestationOnly: true,
+  },
+  {
     id: "attestation-paired-devices",
     title: msg("Paired devices"),
     to: "/settings/attestation",

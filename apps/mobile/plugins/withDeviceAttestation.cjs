@@ -75,6 +75,11 @@ module.exports = function withDeviceAttestation(config) {
         path.join(resources, "raw/t3_attestation_policy.json"),
         JSON.stringify(nativePolicy),
       );
+      // Keep dynamically looked-up attestation resources when R8 resource shrinking is enabled.
+      fs.writeFileSync(
+        path.join(resources, "raw/t3_attestation_keep.xml"),
+        `<?xml version="1.0" encoding="utf-8"?>\n<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@raw/t3_attestation_policy,@xml/t3_attestation_network_security" />\n`,
+      );
       const proof = new URL(policy.proofOrigin);
       const cleartext =
         proof.protocol === "http:"

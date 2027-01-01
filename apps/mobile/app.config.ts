@@ -461,10 +461,22 @@ const config: ExpoConfig = {
       {
         android: {
           minSdkVersion: 24,
-          // SDK 58 lacks Kotlin 2.3's runtime-inert annotation. R8 needs explicit InputMerger constructors for widgets.
+          enableMinifyInReleaseBuilds: true,
+          enableShrinkResourcesInReleaseBuilds: true,
+          // SDK 58 lacks Kotlin 2.3's runtime-inert annotation. R8 needs explicit keep rules for
+          // widgets, local Expo native modules, and optional OkHttp TLS providers.
           extraProguardRules: [
             "-dontwarn kotlin.MustUseReturnValues",
             "-keep class * extends androidx.work.InputMerger { <init>(); }",
+            "-keep class * extends expo.modules.kotlin.modules.Module { *; }",
+            "-keep class expo.modules.t3attestation.** { *; }",
+            "-keep class expo.modules.t3previewtunnel.** { *; }",
+            "-keep class expo.modules.t3agentnotifications.** { *; }",
+            "-dontwarn okhttp3.**",
+            "-dontwarn okio.**",
+            "-dontwarn org.conscrypt.**",
+            "-dontwarn org.openjsse.**",
+            "-dontwarn org.bouncycastle.**",
           ].join("\n"),
         },
         ios: {
@@ -554,5 +566,14 @@ config.extra = {
   clerk: { publishableKey: null, jwtTemplate: null },
   observability: { tracesUrl: null, tracesDataset: null, tracesToken: null },
 };
-config.plugins = [...(config.plugins ?? []), "./plugins/withDeviceAttestation.cjs"];
+config.plugins = [
+  // Expo runs config-plugin mods in LIFO order: strip the permissive upstream network-security
+  // plugin so it can never overwrite @xml/t3_attestation_network_security in attested builds.
+  ...(config.plugins ?? []).filter((entry) => {
+    const name = Array.isArray(entry) ? entry[0] : entry;
+    return name !== "./plugins/withAndroidNetworkSecurityConfig.cjs";
+  }),
+  "./plugins/withDeviceAttestation.cjs",
+  "./plugins/withAndroidReleaseSigning.cjs",
+];
 export default config;

@@ -48,6 +48,7 @@ import {
   entryWithRoutes,
   insertRoute,
   routeHttpBaseUrl,
+  signsInThroughConnect,
   usableRoutes,
   type ReportedEndpoint,
 } from "./routes.ts";
@@ -869,6 +870,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
   });
 
+  // The running attempt has a route that failed because no account was loaded yet.
+  let missedAccount = false;
   const establishConnection = Effect.fnUntraced(function* (
     attempt: number,
     nextGeneration: number,
@@ -884,7 +887,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           ? Ref.update(synchronizedRoutes, (count) => count + 1)
           : Effect.void
         ).pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
-      { ...plan.options, silentRouteOffset: Math.max(0, attempt - 1) },
+      {
+        ...plan.options,
+        onRouteFailure: (error) => {
+          missedAccount ||= error.reason === "session-pending";
+        },
+        silentRouteOffset: Math.max(0, attempt - 1),
+      },
     );
   });
 
@@ -1161,6 +1170,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             yield* logManagedRelayAccountChange;
             return false;
           }
+          // Otherwise it would wait out a silent address before it tried that route again.
+          if (next.reason === "credentials-loaded" && missedAccount) return true;
           break;
       }
     }
@@ -1190,8 +1201,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       replacementReady = true;
       return "reset" as const;
     }
-    // Only a session over T3 Connect holds the old account's credential.
-    if (next._tag === "Wakeup" && next.reason === "credentials-changed" && isRelayLease(lease)) {
+    // Only a session that signed in through T3 Connect holds the old account's credential. A
+    // learned direct route does too.
+    if (
+      next._tag === "Wakeup" &&
+      next.reason === "credentials-changed" &&
+      (isRelayLease(lease) ||
+        signsInThroughConnect(
+          (yield* currentRoutes).find(
+            (route) => connectionRouteId(route.target) === connectionRouteId(lease.prepared.target),
+          ),
+        ))
+    ) {
       yield* logManagedRelayAccountChange;
       yield* dropReplacement;
       return "end" as const;
@@ -1832,6 +1853,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const attempt = failureCount + 1;
       const nextGeneration = generation + 1;
       wokeDuringSetup = false;
+      missedAccount = false;
       const outcome: AttemptOutcome = yield* Effect.acquireUseRelease(
         Scope.make(),
         (scope) =>
@@ -2018,6 +2040,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         // A suspended app can miss a network change, and rotated credentials can
         // make a previously refused route ready again.
         (reason === "network-changed" ||
+        reason === "credentials-loaded" ||
         reason === "credentials-changed" ||
         reason === "application-active-probe" ||
         reason === "application-active-long"

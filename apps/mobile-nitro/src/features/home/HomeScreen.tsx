@@ -132,7 +132,7 @@ import {
 import type { Preferences } from "../../state/preferences.logic.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
-  environmentOperateScopesAtom,
+  shownEnvironmentOperateScopesAtom,
   environmentServerConfigsAtom,
   threadShellSyncAtom,
   threadListEnvironmentsAtom,
@@ -147,6 +147,7 @@ import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import {
   environmentProjects,
   environmentThreadShells,
+  quietThreadSyncAtom,
   steadyNavigationThreadShellsAtom,
   staleThreadRowEnvironmentIdsAtom,
   syncingThreadsEnvironmentIdsAtom,
@@ -600,6 +601,7 @@ function useConnectionStatus() {
     useAtomValue(workspaceStateAtom),
     m,
     syncingRows,
+    useAtomValue(quietThreadSyncAtom),
   );
   const hasStatus = presentation !== null;
   const [since, setSince] = useState(() => (hasStatus ? Date.now() : null));
@@ -684,7 +686,7 @@ function ChatsContent() {
   const workspaceState = useAtomValue(workspaceStateAtom);
   const environments = useAtomValueWhileVisible(workspaceConnections.environmentsAtom, focused);
   const listEnvironments = useAtomValueWhileVisible(threadListEnvironmentsAtom, focused);
-  const operateScopes = useAtomValueWhileVisible(environmentOperateScopesAtom, focused);
+  const operateScopes = useAtomValueWhileVisible(shownEnvironmentOperateScopesAtom, focused);
   const serverConfigs = useAtomValueWhileVisible(environmentServerConfigsAtom, focused);
   const preferences = useAtomValueWhileVisible(preferencesAtom, focused);
   const connectionStatus = useConnectionStatus();

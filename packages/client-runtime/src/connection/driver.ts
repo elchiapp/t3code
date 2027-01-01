@@ -89,6 +89,8 @@ export interface ConnectionConnectOptions {
   readonly silentRouteOffset?: number;
   /** Remembered route that keeps its own head start ahead of same-kind peers. */
   readonly prioritizedRouteId?: string;
+  /** Runs for each route that fails, before the attempt goes on with the others. */
+  readonly onRouteFailure?: (error: ConnectionAttemptError) => void;
   /** Dials this route alone; the others stay in the entry for a credential it borrows. */
   readonly onlyRouteId?: string;
 }
@@ -139,6 +141,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       Effect.result,
     );
     if (result._tag === "Failure") {
+      options?.onRouteFailure?.(result.failure);
       if (result.failure._tag === "ConnectionTransientError") {
         transient ??= result.failure;
         firstTransient ??= result.failure;
